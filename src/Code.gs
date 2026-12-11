@@ -262,7 +262,9 @@ function sendApprovedRow_(ss,sh,c,row,actor) {
 }
 
 function disableAutomation() {
-  PropertiesService.getScriptProperties().setProperty('MODE','OFF');
+  const lock=LockService.getScriptLock();lock.waitLock(30000);
+  try { PropertiesService.getScriptProperties().setProperty('MODE','OFF'); }
+  finally { lock.releaseLock(); }
 }
 
 function uninstallAutomation() {
