@@ -1,302 +1,70 @@
-/**
- * Sheets Email Automation — V2.1 (MIT)
- * Standalone Apps Script. Configure Script Properties privately.
- * Never store actual spreadsheet IDs, recipients, or credentials in source.
- */
-const SEA = Object.freeze({
-  handler: 'handleApprovalEdit',
-  headers: ['Email Template', 'Approve Send', 'Email Status', 'Sent At'],
-  templateHeaders: ['Key', 'Subject', 'Body'],
-  logHeaders: ['Time', 'Event ID', 'Sheet', 'Row', 'Template', 'Outcome'],
-  terminal: ['SENT', 'SENDING', 'REVIEW_REQUIRED'],
-  prefix: 'SEA:'
-});
-
-function settings_() {
-  const p = PropertiesService.getScriptProperties().getProperties();
-  const c = {
-    id: String(p.SPREADSHEET_ID || '').trim(),
-    sheet: String(p.TARGET_SHEET || '').trim(),
-    nameCol: Number(p.NAME_COLUMN || 2),
-    emailCol: Number(p.EMAIL_COLUMN || 4),
-    start: Number(p.APPROVAL_START_COLUMN || 11),
-    nameHeader: String(p.NAME_HEADER || '').trim(),
-    emailHeader: String(p.EMAIL_HEADER || '').trim(),
-    templates: p.TEMPLATES_SHEET || 'Email Templates',
-    logs: p.LOGS_SHEET || 'Email Logs',
-    mode: p.MODE || 'OFF',
-    approvers: String(p.APPROVER_EMAILS || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean),
-    testTo: String(p.TEST_EMAIL || '').trim()
-  };
-  if (!c.id || !c.sheet || !c.nameHeader || !c.emailHeader ||
-      ![c.nameCol,c.emailCol,c.start].every(x => Number.isInteger(x) && x > 0) ||
-      c.start <= Math.max(c.nameCol,c.emailCol) || c.nameCol === c.emailCol ||
-      new Set([c.sheet,c.templates,c.logs]).size !== 3 ||
-      !['OFF','DRY_RUN','TEST','LIVE'].includes(c.mode)) {
-    throw new Error('Invalid or incomplete private configuration.');
-  }
-  if (!c.approvers.length || !c.approvers.every(validEmail_)) throw new Error('Configure valid APPROVER_EMAILS.');
-  if (c.mode === 'TEST' && !validEmail_(c.testTo)) throw new Error('Configure TEST_EMAIL.');
-  return c;
+/** Discord Email Manager V3 — one invite, two sheet columns, one edit trigger. */
+const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมล Discord',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','DRY_RUN','TEST','LIVE']});
+function props_(){return PropertiesService.getScriptProperties()}
+function admin_(){
+ const p=props_(),actor=String(Session.getActiveUser().getEmail()||'').toLowerCase(),owner=String(p.getProperty('WEB_ADMIN_EMAIL')||'').trim().toLowerCase();
+ if(!actor||actor!==owner||actor!==String(Session.getEffectiveUser().getEmail()||'').toLowerCase())throw Error('Administrator identity not verified.');
+ return actor;
 }
-
-function validEmail_(s) {
-  return typeof s === 'string' && s.length <= 254 && /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(s);
+function config_(){const raw=props_().getProperty(SEA.config);return raw?JSON.parse(raw):null}
+function locked_(fn){const l=LockService.getScriptLock();l.waitLock(30000);try{return fn()}finally{l.releaseLock()}}
+function validEmail_(s){return typeof s==='string'&&s.length<=254&&/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(s)}
+function stamp_(){return Utilities.formatDate(new Date(),'Asia/Bangkok','yyyy-MM-dd HH:mm:ss')}
+function render_(s,v){return String(s).replace(/\{\{\s*(\w+)\s*\}\}/g,(_,k)=>{if(!Object.prototype.hasOwnProperty.call(v,k))throw Error('Unknown field: '+k);return v[k]})}
+function header_(sh,col){return sh.getRange(1,col).getDisplayValue().trim()}
+function source_(c){
+ if(!c)throw Error('Connect a spreadsheet first.');
+ const ss=SpreadsheetApp.openById(c.id),sh=ss.getSheets().find(s=>s.getSheetId()===c.gid);
+ if(!sh||![['nameCol','nameHeader'],['emailCol','emailHeader'],['sendCol','sendHeader'],['statusCol','statusHeader']].every(([k,h])=>header_(sh,c[k])===c[h]))throw Error('Sheet headers changed. Turn OFF and reconnect.');
+ if(c.legacySentCol&&header_(sh,c.legacySentCol)!=='Sent At')throw Error('Legacy Sent At header changed.');
+ return sh;
 }
-
-function assertSource_(sheet, c) {
-  if (!sheet || sheet.getRange(1,c.nameCol).getDisplayValue().trim() !== c.nameHeader ||
-      sheet.getRange(1,c.emailCol).getDisplayValue().trim() !== c.emailHeader) {
-    throw new Error('Source column headers changed; check configuration.');
-  }
+function statusCode_(s){return String(s||'').split(' | ')[0].trim()}
+function retryable_(s){return ['','DISABLED','DRY_RUN_OK','TEST_SENT','INVALID_RECIPIENT','INVALID_TEMPLATE','QUOTA_EXHAUSTED','APPROVER_NOT_VERIFIED','ROW_CHANGED'].includes(statusCode_(s))}
+function snapshot_(sh,c,row){
+ return {row,name:sh.getRange(row,c.nameCol).getDisplayValue(),email:sh.getRange(row,c.emailCol).getDisplayValue(),checked:sh.getRange(row,c.sendCol).isChecked()===true,status:sh.getRange(row,c.statusCol).getDisplayValue(),legacySent:!!(c.legacySentCol&&sh.getRange(row,c.legacySentCol).getValue()!=='')};
 }
-
-function sameHeaders_(row, expected) {
-  return expected.every((x,i) => row[i] === x);
+function sameSnapshot_(a,b){return ['row','name','email','checked','status','legacySent'].every(k=>a[k]===b[k])}
+function message_(){
+ const raw=props_().getProperty(SEA.mail);if(!raw)throw Error('Save the Discord email first.');
+ const m=JSON.parse(raw);if(!m.subject||!m.body||/[\r\n]/.test(m.subject))throw Error('Invalid email.');return m;
 }
-
-function ensureAux_(ss, name, headers) {
-  let sheet = ss.getSheetByName(name);
-  if (!sheet) sheet = ss.insertSheet(name);
-  if (sheet.getLastRow() === 0) {
-    sheet.getRange(1,1,1,headers.length).setValues([headers]).setFontWeight('bold');
-    sheet.setFrozenRows(1);
-  } else if (!sameHeaders_(sheet.getRange(1,1,1,headers.length).getDisplayValues()[0],headers)) {
-    throw new Error('Existing auxiliary sheet has incompatible headers: ' + name);
-  }
-  return sheet;
+function compose_(m,v){const subject=render_(m.subject,v).trim(),body=render_(m.body+(m.signature?'\n\n'+m.signature:''),v);if(!subject||/[\r\n]/.test(subject)||!body.trim())throw Error('Invalid rendered email.');return {subject,body}}
+function eventActor_(e){try{return String(e.user?e.user.getEmail():'').toLowerCase()}catch(_){return ''}}
+function eventMatches_(e,c){return !!(c&&c.uid&&e&&e.range&&e.source&&String(e.triggerUid)===String(c.uid)&&e.source.getId()===c.id&&e.range.getSheet().getSheetId()===c.gid&&e.range.getNumRows()===1&&e.range.getNumColumns()===1&&e.range.getColumn()===c.sendCol&&e.range.getRow()>1&&e.value==='TRUE'&&e.oldValue!=='TRUE')}
+function handleApprovalEdit(e){
+ // Most ordinary sheet edits stop before any spreadsheet read, lock or mail call.
+ if(!e||e.value!=='TRUE'||!e.range||e.range.getNumRows()!==1||e.range.getNumColumns()!==1)return;
+ if(!eventMatches_(e,config_()))return;
+ return locked_(()=>{const c=config_();if(!eventMatches_(e,c))return;const sh=source_(c);return sendApprovedRow_(sh,c,e.range.getRow(),eventActor_(e))});
 }
-
-/** Run as the authorized sender. No email is sent. */
-function setupAutomation() {
-  const c = settings_();
-  const lock = LockService.getScriptLock();
-  lock.waitLock(30000);
-  try {
-    if (c.mode !== 'OFF' && c.mode !== 'DRY_RUN') throw new Error('Set MODE=OFF before setup.');
-    const ss = SpreadsheetApp.openById(c.id);
-    const sh = ss.getSheetByName(c.sheet);
-    assertSource_(sh,c);
-    if (sh.getMaxColumns() < c.start+3) {
-      sh.insertColumnsAfter(sh.getMaxColumns(),c.start+3-sh.getMaxColumns());
-    }
-    const range = sh.getRange(1,c.start,1,4);
-    const existing = range.getDisplayValues()[0];
-    if (!sameHeaders_(existing,SEA.headers)) {
-      const occupied = sh.getRange(1,c.start,Math.max(1,sh.getLastRow()),4);
-      if (!occupied.isBlank()) throw new Error('Approval columns contain existing data; choose empty columns.');
-      range.setValues([SEA.headers]).setFontWeight('bold');
-    }
-    const ts = ensureAux_(ss,c.templates,SEA.templateHeaders);
-    const ls = ensureAux_(ss,c.logs,SEA.logHeaders);
-    if (ts.getLastRow() === 1) {
-      ts.getRange(2,1,1,3).setValues([['example','Hello {{name}}','Hello {{name}},\n\nThis is an example template.']]);
-    }
-    const rows = sh.getMaxRows()-1;
-    if (rows < 1) throw new Error('Add at least one data row.');
-    sh.getRange(2,c.start+1,rows,1).setDataValidation(
-      SpreadsheetApp.newDataValidation().requireCheckbox().setAllowInvalid(false).build());
-    sh.getRange(2,c.start,rows,1).setDataValidation(
-      SpreadsheetApp.newDataValidation().requireValueInRange(ts.getRange('A2:A'),true).setAllowInvalid(false).build());
-    sh.getRange(2,c.start+3,rows,1).setNumberFormat('yyyy-mm-dd hh:mm:ss');
-    protectRange_(sh,sh.getRange(1,c.start+1,sh.getMaxRows(),1),'approval',c.approvers);
-    protectRange_(sh,sh.getRange(1,c.start+2,sh.getMaxRows(),2),'results',[]);
-    protectRange_(sh,range,'headers',[]);
-    protectSheet_(ts,'templates');
-    protectSheet_(ls,'logs');
-    SpreadsheetApp.flush();
-    // Remove only this project's matching handler triggers, never other handlers.
-    ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === SEA.handler)
-      .forEach(t => ScriptApp.deleteTrigger(t));
-    const trigger = ScriptApp.newTrigger(SEA.handler).forSpreadsheet(c.id).onEdit().create();
-    PropertiesService.getScriptProperties().setProperty('TRIGGER_UID',trigger.getUniqueId());
-    return 'Installed one edit trigger. MODE remains ' + c.mode;
-  } finally { lock.releaseLock(); }
+function sendApprovedRow_(sh,c,row,actor){
+ const before=snapshot_(sh,c,row),box=sh.getRange(row,c.sendCol),status=sh.getRange(row,c.statusCol);
+ if(!before.checked)return 'NOT_APPROVED';
+ if(before.legacySent||!retryable_(before.status))return 'ALREADY_PROCESSED_OR_REVIEW';
+ const eventId=Utilities.getUuid();
+ const record=code=>{status.setValue(code+' | '+stamp_());console.log(JSON.stringify({eventId,sheetId:c.gid,row,code}));return code};
+ const fail=code=>{record(code);box.setValue(false);SpreadsheetApp.flush();return code};
+ if(c.mode==='OFF')return fail('DISABLED');
+ if(!actor||!c.approvers.includes(actor))return fail('APPROVER_NOT_VERIFIED');
+ const name=before.name.trim(),email=before.email.trim();
+ if(!name||!validEmail_(email))return fail('INVALID_RECIPIENT');
+ let m,msg;try{m=message_();msg=compose_(m,c.mode==='TEST'?{name:'Test User',email:'test@example.invalid'}:{name,email})}catch(_){return fail('INVALID_TEMPLATE')}
+ if(c.mode==='DRY_RUN')return fail('DRY_RUN_OK');
+ if(!['TEST','LIVE'].includes(c.mode))return fail('DISABLED');
+ if(c.mode==='TEST'&&!validEmail_(c.testTo))return fail('INVALID_TEMPLATE');
+ if(MailApp.getRemainingDailyQuota()<1)return fail('QUOTA_EXHAUSTED');
+ if(!sameSnapshot_(before,snapshot_(sh,c,row)))return fail('ROW_CHANGED');
+ record('SENDING');SpreadsheetApp.flush();
+ try{
+  MailApp.sendEmail({to:c.mode==='TEST'?c.testTo:email,subject:(c.mode==='TEST'?'[TEST] ':'')+msg.subject,body:msg.body});
+  const result=record(c.mode==='TEST'?'TEST_SENT':'SENT');
+  if(c.mode==='TEST')box.setValue(false);
+  SpreadsheetApp.flush();return result;
+ }catch(_){try{record('REVIEW_REQUIRED');SpreadsheetApp.flush()}catch(_){}throw Error('Delivery uncertain. Review sender mailbox. Never retry automatically.')}
 }
-
-function setProtectionEditors_(p, allowed) {
-  const me = Session.getEffectiveUser().getEmail().toLowerCase();
-  if (!me) throw new Error('Cannot verify installer identity.');
-  const keep = [...new Set([me,...allowed])];
-  p.setWarningOnly(false);
-  p.addEditors(keep);
-  const remove = p.getEditors().map(u=>u.getEmail()).filter(x=>!keep.includes(x.toLowerCase()));
-  if (remove.length) p.removeEditors(remove);
-  if (p.canDomainEdit()) p.setDomainEdit(false);
-}
-
-function protectRange_(sh,range,key,allowed) {
-  const desc = SEA.prefix+key;
-  const matches = sh.getProtections(SpreadsheetApp.ProtectionType.RANGE).filter(p=>p.getDescription()===desc);
-  if (matches.length > 1) throw new Error('Duplicate automation protection: '+key);
-  const p = matches[0] || range.protect().setDescription(desc);
-  p.setRange(range);
-  setProtectionEditors_(p,allowed);
-}
-
-function protectSheet_(sh,key) {
-  const desc = SEA.prefix+key;
-  const matches = sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).filter(p=>p.getDescription()===desc);
-  if (matches.length > 1) throw new Error('Duplicate automation protection: '+key);
-  const p = matches[0] || sh.protect().setDescription(desc);
-  p.setUnprotectedRanges([]);
-  setProtectionEditors_(p,[]);
-}
-
-function eventActor_(e) {
-  try { return e.user ? String(e.user.getEmail() || '').toLowerCase() : ''; }
-  catch (_) { return ''; }
-}
-
-function eventMatches_(e,c,uid) {
-  return !!(e && e.range && e.source && uid && String(e.triggerUid)===String(uid) &&
-    e.source.getId()===c.id && e.range.getSheet().getName()===c.sheet &&
-    e.range.getNumRows()===1 && e.range.getNumColumns()===1 &&
-    e.range.getRow()>1 && e.range.getColumn()===c.start+1 && e.value==='TRUE' && e.oldValue!=='TRUE');
-}
-
-function safeCell_(v) {
-  const s = String(v || '');
-  return /^[=+@\-]/.test(s) ? "'"+s : s;
-}
-
-function log_(ss,c,eventId,row,key,outcome) {
-  const sh = ss.getSheetByName(c.logs);
-  if (!sh || !sameHeaders_(sh.getRange(1,1,1,6).getDisplayValues()[0],SEA.logHeaders)) {
-    throw new Error('Audit log unavailable.');
-  }
-  sh.appendRow([new Date(),eventId,safeCell_(c.sheet),row,safeCell_(key),outcome]);
-}
-
-function render_(text,vars) {
-  return String(text).replace(/\{\{\s*(\w+)\s*\}\}/g,(_,key)=>{
-    if (!Object.prototype.hasOwnProperty.call(vars,key)) throw new Error('Unknown template field.');
-    return String(vars[key]);
-  });
-}
-
-function loadTemplate_(ss,c,key,vars) {
-  const sh=ss.getSheetByName(c.templates);
-  if (!sh || !sameHeaders_(sh.getRange(1,1,1,3).getDisplayValues()[0],SEA.templateHeaders)) throw new Error('Templates unavailable.');
-  if (!key || sh.getLastRow()<2) throw new Error('Choose a template.');
-  const matches=sh.getRange(2,1,sh.getLastRow()-1,1).createTextFinder(key).matchEntireCell(true).matchCase(true).useRegularExpression(false).findAll();
-  if (matches.length!==1) throw new Error('Template key must be unique.');
-  const values=sh.getRange(matches[0].getRow(),2,1,2).getDisplayValues()[0];
-  const subject=render_(values[0],vars).trim(), body=render_(values[1],vars);
-  if (!subject || /[\r\n]/.test(subject) || !body.trim()) throw new Error('Invalid template subject or body.');
-  return {subject,body};
-}
-
-/** Sheet edits and the private web console share the same locked send engine. */
-function handleApprovalEdit(e) {
-  const props=PropertiesService.getScriptProperties();
-  if (!e || !e.range || e.value!=='TRUE' || !props.getProperty('TRIGGER_UID')) return;
-  const lock=LockService.getScriptLock();
-  lock.waitLock(30000);
-  try {
-    const c=settings_();
-    if (!eventMatches_(e,c,props.getProperty('TRIGGER_UID'))) return;
-    return sendApprovedRow_(e.source,e.range.getSheet(),c,e.range.getRow(),eventActor_(e));
-  } finally { lock.releaseLock(); }
-}
-function assertApprovalSource_(sh,c) {
-  assertSource_(sh,c);
-  if (!sameHeaders_(sh.getRange(1,c.start,1,4).getDisplayValues()[0],SEA.headers)) throw new Error('Approval headers changed.');
-}
-/** Caller must hold ScriptLock, verify source and authenticate actor. */
-function sendApprovedRow_(ss,sh,c,row,actor) {
-    assertApprovalSource_(sh,c);
-    if (!Number.isInteger(row)||row<2||row>sh.getLastRow()) throw new Error('Invalid row.');
-    const approval=sh.getRange(row,c.start+1);
-    if (approval.isChecked()!==true) return 'NOT_APPROVED';
-    const key=sh.getRange(row,c.start).getDisplayValue().trim();
-    const status=sh.getRange(row,c.start+2), sent=sh.getRange(row,c.start+3);
-    if (SEA.terminal.includes(status.getDisplayValue()) || sent.getValue()!=='') return 'ALREADY_PROCESSED';
-    const eventId=Utilities.getUuid();
-    const fail=(outcome)=>{
-      status.setValue(outcome);
-      approval.setValue(false);
-      log_(ss,c,eventId,row,key,outcome);
-      return outcome;
-    };
-    if (c.mode==='OFF') { return fail('DISABLED'); }
-    if (!actor || !c.approvers.includes(actor)) { return fail('APPROVER_NOT_VERIFIED'); }
-    const name=sh.getRange(row,c.nameCol).getDisplayValue().trim();
-    const email=sh.getRange(row,c.emailCol).getDisplayValue().trim();
-    if (!name || !validEmail_(email)) { return fail('INVALID_RECIPIENT'); }
-    let message;
-    try { message=loadTemplate_(ss,c,key,{name,email}); }
-    catch (_) { return fail('INVALID_TEMPLATE'); }
-    if (c.mode==='DRY_RUN') { return fail('DRY_RUN_OK'); }
-    if (MailApp.getRemainingDailyQuota()<1) { return fail('QUOTA_EXHAUSTED'); }
-    // Recheck source before reservation. Only trusted editors may alter recipient data.
-    if (approval.isChecked()!==true || sh.getRange(row,c.emailCol).getDisplayValue().trim()!==email ||
-        sh.getRange(row,c.nameCol).getDisplayValue().trim()!==name ||
-        sh.getRange(row,c.start).getDisplayValue().trim()!==key) { return fail('ROW_CHANGED'); }
-    status.setValue('SENDING');
-    SpreadsheetApp.flush();
-    log_(ss,c,eventId,row,key,c.mode==='TEST'?'TEST_RESERVED':'LIVE_RESERVED');
-    SpreadsheetApp.flush();
-    try {
-      // TEST sends only to the configured test mailbox; no actual customer data in the test body.
-      const test=c.mode==='TEST';
-      const msg=test ? loadTemplate_(ss,c,key,{name:'Test User',email:'test@example.invalid'}) : message;
-      MailApp.sendEmail({to:test?c.testTo:email,subject:(test?'[TEST] ':'')+msg.subject,body:msg.body});
-      if (test) {
-        status.setValue('TEST_SENT');
-        approval.setValue(false);
-      } else {
-        sent.setValue(new Date());
-        status.setValue('SENT');
-      }
-      SpreadsheetApp.flush();
-      log_(ss,c,eventId,row,key,test?'TEST_SENT':'SENT');
-      return test?'TEST_SENT':'SENT';
-    } catch (_) {
-      // Delivery may have happened before a write failed. Do not retry automatically.
-      status.setValue('REVIEW_REQUIRED');
-      SpreadsheetApp.flush();
-      try { log_(ss,c,eventId,row,key,'REVIEW_REQUIRED'); } catch (_) {}
-      throw new Error('Delivery state requires manual review; no automatic retry.');
-    }
-}
-
-function disableAutomation() {
-  const lock=LockService.getScriptLock();lock.waitLock(30000);
-  try { PropertiesService.getScriptProperties().setProperty('MODE','OFF'); }
-  finally { lock.releaseLock(); }
-}
-
-function uninstallAutomation() {
-  disableAutomation();
-  ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()===SEA.handler).forEach(t=>ScriptApp.deleteTrigger(t));
-  PropertiesService.getScriptProperties().deleteProperty('TRIGGER_UID');
-}
-
-function remainingEmailQuota() { return MailApp.getRemainingDailyQuota(); }
-
-/** Pure helper smoke tests, no spreadsheet or email access. */
-function runSelfTests() {
-  const checks=[
-    [validEmail_('test@example.invalid'),true],
-    [validEmail_('a@example.com,b@example.com'),false],
-    [validEmail_('a@example.com\nBcc: x@example.com'),false],
-    [render_('Hi {{name}}',{name:'Test'}),'Hi Test'],
-    [sameHeaders_(['a','b'],['a','b']),true],
-    [sameHeaders_(['a','c'],['a','b']),false],
-    [safeCell_('=1+1'),"'=1+1"],
-    [SEA.terminal.includes('SENDING'),true],
-    [SEA.terminal.includes('TEST_SENT'),false],
-    [eventActor_({}), '']
-  ];
-  let unknown=false;
-  try { render_('{{missing}}',{}); } catch (_) { unknown=true; }
-  checks.push([unknown,true]);
-  const mock={source:{getId:()=> 'mock'},range:{getSheet:()=>({getName:()=> 'Mock'}),getNumRows:()=>1,getNumColumns:()=>1,getRow:()=>2,getColumn:()=>12},triggerUid:'mock',value:'TRUE',oldValue:'FALSE'};
-  const cfg={id:'mock',sheet:'Mock',start:11};
-  checks.push([eventMatches_(mock,cfg,'mock'),true],[eventMatches_(mock,cfg,'wrong'),false],
-    [eventMatches_({...mock,value:'FALSE'},cfg,'mock'),false],[eventMatches_({...mock,oldValue:'TRUE'},cfg,'mock'),false],
-    [eventMatches_({...mock,range:{...mock.range,getNumRows:()=>2}},cfg,'mock'),false]);
-  checks.forEach(([actual,expected],i)=>{if(actual!==expected)throw new Error('Self-test failed: '+(i+1));});
-  return checks.length+' tests passed';
+function runSelfTests(){
+ admin_();
+ const checks=[validEmail_('a@example.com'),!validEmail_('a@example.com,b@example.com'),retryable_('TEST_SENT | 2026-01-01'),!retryable_('SENT | 2026-01-01'),!retryable_('SENDING'),!retryable_('REVIEW_REQUIRED'),!retryable_('unknown status'),render_('Hi {{name}}',{name:'Test'})==='Hi Test',compose_({subject:'Hi',body:'Join',signature:'Team'},{name:'Test'}).body==='Join\n\nTeam'];
+ if(checks.some(x=>!x))throw Error('Self test failed');return checks.length+' passed';
 }
