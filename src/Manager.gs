@@ -7,14 +7,24 @@ function webAdmin_() {
   return p;
 }
 function doGet(){webAdmin_();return HtmlService.createHtmlOutputFromFile('Manager').setTitle('Email Automation Manager');}
-function managerState(){
- const p=webAdmin_(), c=settings_(), ss=SpreadsheetApp.openById(c.id), sh=ss.getSheetByName(c.sheet);
+function managerState(view,offset){
+ const p=webAdmin_();offset=Math.max(0,Math.floor(Number(offset)||0));const limit=25;
+ if(view==='signature')return {signature:p.getProperty('WEB_SIGNATURE')||''};
+ if(view==='settings'||view==='sheets')return {};
+ const c=settings_(), ss=SpreadsheetApp.openById(c.id), sh=ss.getSheetByName(c.sheet);
  assertSource_(sh,c);
- const logs=ss.getSheetByName(c.logs), ts=ss.getSheetByName(c.templates);
- return {mode:c.mode,quota:MailApp.getRemainingDailyQuota(),sheet:c.sheet,workbook:ss.getName(),
- rows:Math.max(0,sh.getLastRow()-1),templates:ts&&ts.getLastRow()>1?ts.getRange(2,1,Math.min(100,ts.getLastRow()-1),3).getDisplayValues():[],
- logs:logs&&logs.getLastRow()>1?logs.getRange(Math.max(2,logs.getLastRow()-49),1,Math.min(50,logs.getLastRow()-1),6).getDisplayValues().reverse():[],
- signature:p.getProperty('WEB_SIGNATURE')||''};
+ if(view==='dashboard')return {mode:c.mode,quota:MailApp.getRemainingDailyQuota(),sheet:c.sheet,workbook:ss.getName(),rows:Math.max(0,sh.getLastRow()-1)};
+ if(view==='templates'||view==='history'){
+ const isTemplate=view==='templates',s=ss.getSheetByName(isTemplate?c.templates:c.logs),total=s?Math.max(0,s.getLastRow()-1):0,n=Math.max(0,Math.min(limit,total-offset));
+ const rows=n?s.getRange(isTemplate?offset+2:total-offset-n+2,1,n,isTemplate?3:6).getDisplayValues():[];
+ return {items:isTemplate?rows:rows.reverse(),total,offset};
+ }
+ if(view==='recipients'){
+ const total=Math.max(0,sh.getLastRow()-1),n=Math.max(0,Math.min(limit,total-offset));
+ const names=n?sh.getRange(offset+2,c.nameCol,n,1).getDisplayValues():[],emails=n?sh.getRange(offset+2,c.emailCol,n,1).getDisplayValues():[],status=n?sh.getRange(offset+2,c.start+2,n,1).getDisplayValues():[];
+ return {items:names.map((r,i)=>[offset+i+2,r[0],emails[i][0],status[i][0]]),total,offset};
+ }
+ throw new Error('Unknown view');
 }
 function managerInspect(url){
  webAdmin_();const m=String(url).match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([\w-]+)/);
