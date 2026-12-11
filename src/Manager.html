@@ -1,12 +1,12 @@
 <!DOCTYPE html><html lang="th"><head><base target="_top"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
 *{box-sizing:border-box}body{margin:0;background:#f7f6fb;color:#211a30;font:15px system-ui,sans-serif}aside{position:fixed;width:245px;height:100vh;background:#fff;border-right:1px solid #e8e4ef;padding:26px 18px}h1{font-size:24px;margin:0}h2{font-size:18px}small{color:#746d80}nav{margin-top:30px;display:grid;gap:5px}button{font:inherit;cursor:pointer;border:0;border-radius:8px;padding:11px 16px;background:#6941c6;color:#fff}nav button{background:white;color:#554c65;text-align:left}nav button.active{background:#eee7ff;color:#6036bf;font-weight:600}main{margin-left:245px;padding:32px;max-width:1450px}header{display:flex;justify-content:space-between;align-items:center;margin-bottom:25px}.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.card,section.panel{background:white;border:1px solid #e8e4ef;border-radius:12px;padding:22px;margin-bottom:18px}.metric{font-size:28px;font-weight:650;margin-top:12px;color:#6941c6}.view[hidden]{display:none}label{display:block;margin:14px 0 6px;font-weight:550}input,textarea,select{width:100%;font:inherit;border:1px solid #d9d3e4;border-radius:8px;padding:11px;background:white;color:inherit}textarea{min-height:140px;resize:vertical}.split{display:grid;grid-template-columns:1fr 1fr;gap:18px}.preview{white-space:pre-wrap;overflow-wrap:anywhere;background:#fff;border:1px solid #e8e4ef;padding:20px;border-radius:8px;min-height:180px}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:12px;border-bottom:1px solid #eee}th{background:#faf8fd}#notice{white-space:pre-wrap;color:#613cb7;margin-bottom:16px}.secondary{background:#eee7ff;color:#6036bf}.scroll{overflow:auto}@media(max-width:800px){aside{position:static;width:100%;height:auto}nav{display:flex;overflow:auto;margin-top:15px}nav button{white-space:nowrap}main{margin:0;padding:18px}.cards,.split{grid-template-columns:1fr}header{gap:10px}}
-</style></head><body><aside><strong style="color:#6941c6;font-size:20px">Email Manager</strong><div><small>Sheets Automation · V2</small></div><nav id="nav"></nav></aside><main><header><div><h1 id="title">Dashboard</h1><small>จัดการการส่งอีเมลผ่าน Google Sheets</small></div><button class="secondary" id="reload">Refresh</button></header><div id="notice" role="status"></div>
+td select{min-width:145px;padding:8px}td input[type=checkbox]{width:18px;height:18px;accent-color:#6941c6;cursor:pointer}button:disabled,select:disabled,input:disabled{opacity:.55;cursor:not-allowed}td{overflow-wrap:anywhere}#recipientMode{font-weight:600;color:#6941c6}</style></head><body><aside><strong style="color:#6941c6;font-size:20px">Email Manager</strong><div><small>Sheets Automation · V2.1</small></div><nav id="nav"></nav></aside><main><header><div><h1 id="title">Dashboard</h1><small>จัดการการส่งอีเมลผ่าน Google Sheets</small></div><button class="secondary" id="reload">Refresh</button></header><div id="notice" role="status"></div>
 <div class="view" id="dashboard"><div class="cards"><div class="card">โหมดปัจจุบัน<div class="metric" id="mode">—</div></div><div class="card">โควต้าผู้รับคงเหลือ<div class="metric" id="quota">—</div></div><div class="card">แถวข้อมูลในชีต<div class="metric" id="rows">—</div></div></div><section class="panel"><h2>แหล่งข้อมูลที่ใช้งาน</h2><p id="source">ยังไม่ได้โหลด</p><button id="stop">หยุดการส่ง (OFF)</button></section></div>
 <div class="view" id="sheets" hidden><section class="panel"><h2>ตรวจสอบ Google Sheets</h2><label for="url">ลิงก์ Google Sheets</label><input id="url" placeholder="https://docs.google.com/spreadsheets/d/…"><p><button id="inspect">ตรวจสอบชีต</button></p><label for="tabs">แท็บข้อมูล</label><select id="tabs"></select><div id="columns"></div><small>ขั้นนี้ตรวจสอบโครงสร้างเท่านั้น ไม่เปลี่ยนแหล่งส่งอีเมลจริง</small></section></div>
-<div class="view" id="recipients" hidden><section class="panel"><h2>รายชื่อผู้รับ</h2><div class="scroll"><table><thead><tr><th>แถว</th><th>ชื่อ</th><th>อีเมล</th><th>สถานะ</th></tr></thead><tbody id="recipientRows"></tbody></table></div></section></div><div class="view" id="templates" hidden><div class="split"><section class="panel"><h2>แก้ไขเทมเพลต</h2><label for="saved">เทมเพลตที่มีอยู่</label><select id="saved"></select><label for="key">รหัสเทมเพลต</label><input id="key"><label for="subject">หัวข้อ</label><input id="subject"><label for="body">เนื้อหา</label><textarea id="body"></textarea><small>ตัวแปร: {{name}}, {{email}}</small><p><button id="saveTemplate">บันทึก (เฉพาะโหมด OFF)</button></p></section><section class="panel"><h2>Preview</h2><small>ข้อมูลผู้รับจำลอง</small><h3 id="previewSubject"></h3><div class="preview" id="previewBody"></div></section></div></div>
+<div class="view" id="recipients" hidden><section class="panel"><h2>รายชื่อผู้รับ</h2><p id="recipientMode"></p><small>เลือกเทมเพลตจาก Dropdown แล้วติ๊กเพื่ออนุมัติส่ง ใช้ข้อมูลชุดเดียวกับ Google Sheets</small><div class="scroll"><table><thead><tr><th>แถว</th><th>ชื่อ</th><th>อีเมล</th><th>เทมเพลต</th><th>อนุมัติส่ง</th><th>สถานะ</th></tr></thead><tbody id="recipientRows"></tbody></table></div></section></div><div class="view" id="templates" hidden><div class="split"><section class="panel"><h2>แก้ไขเทมเพลต</h2><label for="saved">เทมเพลตที่มีอยู่</label><select id="saved"></select><label for="key">รหัสเทมเพลต</label><input id="key"><label for="subject">หัวข้อ</label><input id="subject"><label for="body">เนื้อหา</label><textarea id="body"></textarea><small>ตัวแปร: {{name}}, {{email}}</small><p><button id="saveTemplate">บันทึก (เฉพาะโหมด OFF)</button></p></section><section class="panel"><h2>Preview</h2><small>ข้อมูลผู้รับจำลอง</small><h3 id="previewSubject"></h3><div class="preview" id="previewBody"></div></section></div></div>
 <div class="view" id="signature" hidden><section class="panel"><h2>ลายเซ็นส่วนตัว</h2><label for="sig">ข้อความลายเซ็น</label><textarea id="sig" placeholder="ชื่อ / ตำแหน่ง / ช่องทางติดต่อ"></textarea><p><button id="saveSig">บันทึกลายเซ็น</button></p><small>บันทึกส่วนตัวและใช้ใน Preview เท่านั้น ยังไม่แนบในการส่งจริงของ V1</small></section></div>
 <div class="view" id="history" hidden><section class="panel"><h2>ประวัติการส่ง</h2><div class="scroll"><table><thead><tr><th>เวลา</th><th>Event ID</th><th>ชีต</th><th>แถว</th><th>เทมเพลต</th><th>ผล</th></tr></thead><tbody id="logs"></tbody></table></div></section></div>
-<div class="view" id="settings" hidden><section class="panel"><h2>การตั้งค่าความปลอดภัย</h2><p>สำหรับผู้ดูแลที่ยืนยันบัญชีแล้วเท่านั้น ระบบส่งเดิมใช้การอนุมัติจาก Google Sheets</p><p>การเปิด LIVE และเปลี่ยน Trigger ยังต้องดำเนินการใน Apps Script โดยผู้ดูแล</p></section></div>
+<div class="view" id="settings" hidden><section class="panel"><h2>การตั้งค่าความปลอดภัย</h2><p>สำหรับผู้ดูแลที่ยืนยันบัญชีแล้วเท่านั้น อนุมัติได้จากเว็บและ Google Sheets โดยใช้ระบบส่งเดียวกัน</p><p>การเปิด LIVE และเปลี่ยน Trigger ยังต้องดำเนินการใน Apps Script โดยผู้ดูแล</p></section></div>
 <div id="paging" hidden><button class="secondary" id="prev">ก่อนหน้า</button> <span id="pageInfo"></span> <button class="secondary" id="next">ถัดไป</button></div></main><script>
 const $=id=>document.getElementById(id);let state={},tabs=[],active='dashboard',offset=0,request=0;
 const pages={dashboard:'Dashboard',sheets:'Google Sheets',recipients:'Recipients',templates:'Email Templates',signature:'Email Signature',history:'Send History',settings:'Settings'};
@@ -15,12 +15,46 @@ for(const [id,label] of Object.entries(pages)){const b=document.createElement('b
 function call(method,args,done){$('notice').textContent='กำลังดำเนินการ…';google.script.run.withSuccessHandler(r=>{$('notice').textContent='';done(r)}).withFailureHandler(e=>{$('notice').textContent=e.message||String(e)})[method](...args)}
 function preview(){const merge=s=>s.replace(/{{\s*name\s*}}/g,'Test User').replace(/{{\s*email\s*}}/g,'test@example.invalid');$('previewSubject').textContent=merge($('subject').value);$('previewBody').textContent=merge($('body').value)+($('sig').value?'\n\n'+$('sig').value:'')}
 function fillRows(id,rows){$(id).replaceChildren();rows.forEach(row=>{const tr=document.createElement('tr');row.forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.append(td)});$(id).append(tr)})}
-function load(){const view=active,token=++request;$('paging').hidden=true;$('notice').textContent='กำลังโหลด…';google.script.run.withSuccessHandler(s=>{if(token!==request)return;$('notice').textContent='';
+function renderRecipients(data){
+ $('recipientMode').textContent='โหมด: '+data.mode;
+ const tbody=$('recipientRows');tbody.replaceChildren();
+ for(const row of data.items){
+  const [num,name,email,status,key,checked,sent]=row;
+  const tr=document.createElement('tr');
+  function cell(v){const td=document.createElement('td');if(v!==undefined)td.textContent=v;tr.append(td);return td}
+  cell(num);cell(name);cell(email);
+  const dropdown=document.createElement('select');dropdown.setAttribute('aria-label','เทมเพลตสำหรับ '+name);
+  dropdown.add(new Option('ยังไม่เลือก',''));for(const k of data.keys)dropdown.add(new Option(k,k));
+  if(key&&!data.keys.includes(key))dropdown.add(new Option(key+' (ไม่พบเทมเพลต)',key));
+  dropdown.value=key;cell().append(dropdown);
+  const check=document.createElement('input');check.type='checkbox';check.checked=checked;check.setAttribute('aria-label','อนุมัติส่งให้ '+name);cell().append(check);
+  const statusCell=cell(status||'รออนุมัติ');
+  const locked=sent||checked||['SENT','SENDING','REVIEW_REQUIRED'].includes(status);
+  dropdown.disabled=locked;check.disabled=locked||!key||!data.keys.includes(key)||!name.trim()||!email.trim()||data.mode==='OFF';
+  const snap={row:num,name,email,key,status,checked,sent,id:data.sourceId,sheet:data.sourceSheet,mode:data.mode};
+  function mutate(action,value){
+   const token=request;dropdown.disabled=true;check.disabled=true;statusCell.textContent='กำลังดำเนินการ…';
+   google.script.run.withSuccessHandler(outcome=>{
+    if(token!==request)return;
+    statusCell.textContent=outcome;
+    // Refresh just the current bounded page; never fetch all recipients.
+    load(outcome);
+   }).withFailureHandler(e=>{
+    if(token!==request)return;
+    load(e.message||String(e));
+   }).managerRowAction(action,snap,value);
+  }
+  dropdown.onchange=()=>mutate('select',dropdown.value);
+  check.onchange=()=>{if(!check.checked)return;const msg=data.mode==='LIVE'?'ส่งอีเมลจริง':data.mode==='TEST'?'ส่งไปกล่องทดสอบ':'ตรวจสอบโดยไม่ส่ง';if(!confirm(msg+'\\n'+name+' / '+email+'\\nเทมเพลต: '+key)){check.checked=false;return}mutate('approve','')};
+  tbody.append(tr);
+ }
+}
+function load(message){const view=active,token=++request;if(view==='recipients')$('recipientRows').replaceChildren();$('paging').hidden=true;$('notice').textContent='กำลังโหลด…';google.script.run.withSuccessHandler(s=>{if(token!==request)return;$('notice').textContent=typeof message==='string'?message:'';
 if(view==='dashboard'){for(const k of ['mode','quota','rows'])$(k).textContent=s[k];$('source').textContent=s.workbook+' / '+s.sheet}
 if(view==='signature'){$('sig').value=s.signature;preview()}
 if(view==='templates'){state.templates=s.items;$('saved').replaceChildren(new Option('สร้างใหม่',''));s.items.forEach((t,i)=>$('saved').add(new Option(t[0],String(i))))}
 if(view==='history')fillRows('logs',s.items);
-if(view==='recipients')fillRows('recipientRows',s.items);
+if(view==='recipients')renderRecipients(s);
 if(s.items){$('paging').hidden=false;$('pageInfo').textContent=(s.items.length?offset+1:0)+'–'+(offset+s.items.length)+' / '+s.total;$('prev').disabled=offset===0;$('next').disabled=offset+s.items.length>=s.total}
 }).withFailureHandler(e=>{if(token===request)$('notice').textContent=e.message||String(e)}).managerState(view,offset)}
 $('prev').onclick=()=>{offset=Math.max(0,offset-25);load()};$('next').onclick=()=>{offset+=25;load()};
