@@ -1,0 +1,39 @@
+/** V2 administrator web console. Deploy only to yourself. V1 trigger remains unchanged. */
+function webAdmin_() {
+  const p=PropertiesService.getScriptProperties();
+  const actor=Session.getActiveUser().getEmail().toLowerCase();
+  const owner=String(p.getProperty('WEB_ADMIN_EMAIL')||'').trim().toLowerCase();
+  if(!owner || !actor || actor!==owner || actor!==Session.getEffectiveUser().getEmail().toLowerCase()) throw new Error('Administrator identity not verified.');
+  return p;
+}
+function doGet(){webAdmin_();return HtmlService.createHtmlOutputFromFile('Manager').setTitle('Email Automation Manager');}
+function managerState(){
+ const p=webAdmin_(), c=settings_(), ss=SpreadsheetApp.openById(c.id), sh=ss.getSheetByName(c.sheet);
+ assertSource_(sh,c);
+ const logs=ss.getSheetByName(c.logs), ts=ss.getSheetByName(c.templates);
+ return {mode:c.mode,quota:MailApp.getRemainingDailyQuota(),sheet:c.sheet,workbook:ss.getName(),
+ rows:Math.max(0,sh.getLastRow()-1),templates:ts&&ts.getLastRow()>1?ts.getRange(2,1,Math.min(100,ts.getLastRow()-1),3).getDisplayValues():[],
+ logs:logs&&logs.getLastRow()>1?logs.getRange(Math.max(2,logs.getLastRow()-49),1,Math.min(50,logs.getLastRow()-1),6).getDisplayValues().reverse():[],
+ signature:p.getProperty('WEB_SIGNATURE')||''};
+}
+function managerInspect(url){
+ webAdmin_();const m=String(url).match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([\w-]+)/);
+ if(!m)throw new Error('Use a Google Sheets link.');
+ const ss=SpreadsheetApp.openById(m[1]);
+ return {name:ss.getName(),tabs:ss.getSheets().map(s=>({name:s.getName(),headers:s.getLastColumn()?s.getRange(1,1,1,Math.min(100,s.getLastColumn())).getDisplayValues()[0]:[]}))};
+}
+function managerSaveSignature(value){const p=webAdmin_();value=String(value);if(value.length>3000)throw new Error('Signature too long');p.setProperty('WEB_SIGNATURE',value);return true;}
+function managerStop(){webAdmin_();disableAutomation();return true;}
+function managerSaveTemplate(key,subject,body){
+ webAdmin_(); const c=settings_();if(c.mode!=='OFF')throw new Error('Turn automation OFF before editing.');
+ key=String(key).trim();subject=String(subject).trim();body=String(body);
+ if(!/^[a-zA-Z0-9_-]{1,64}$/.test(key)||!subject||/[\r\n]/.test(subject)||!body.trim())throw new Error('Invalid template.');
+ render_(subject,{name:'Test',email:'test@example.invalid'});render_(body,{name:'Test',email:'test@example.invalid'});
+ const lock=LockService.getScriptLock();lock.waitLock(30000);
+ try{if(settings_().mode!=='OFF')throw new Error('Automation active.');const ss=SpreadsheetApp.openById(c.id),s=ss.getSheetByName(c.templates);
+ if(!s||!sameHeaders_(s.getRange(1,1,1,3).getDisplayValues()[0],SEA.templateHeaders))throw new Error('Template sheet unavailable.');
+ const keys=s.getLastRow()>1?s.getRange(2,1,s.getLastRow()-1,1).getDisplayValues().flat():[];
+ const hits=keys.map((k,i)=>k===key?i+2:0).filter(Boolean);if(hits.length>1)throw new Error('Duplicate key.');
+ s.getRange(hits[0]||s.getLastRow()+1,1,1,3).setValues([[key,safeCell_(subject),safeCell_(body)]]);return true;
+ }finally{lock.releaseLock();}
+}
