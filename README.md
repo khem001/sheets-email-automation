@@ -4,7 +4,7 @@ Open-source, event-driven Google Sheets email approval using Apps Script and Mai
 
 ## Status
 
-V1 source implementation. Test on a disposable spreadsheet before production. Never commit customer records, real spreadsheet IDs, OAuth credentials, company templates or deployment configuration.
+V2.1 branch: private administrator web console plus the original sheet trigger. Test on a disposable spreadsheet before production. Never commit customer records, real spreadsheet IDs, OAuth credentials, company templates or deployment configuration.
 
 ## Install (standalone project)
 
@@ -44,8 +44,20 @@ V1 source implementation. Test on a disposable spreadsheet before production. Ne
 - Logs contain row numbers, template keys, event IDs and outcomes; retain them only in the private spreadsheet. Do not include sensitive details in template keys. Manage retention according to your organization.
 - Check remainingEmailQuota() before high-volume activity. No scheduled retry, polling or external API. Google quotas apply to the sender.
 - disableAutomation() sets OFF. uninstallAutomation() removes only this project's matching triggers and leaves sheet data/protections in place. These calls cannot cancel mail already in flight.
-- Do not deploy as a public web app. No GitHub Actions or remote runtime is required.
+- Never deploy as a public web app. The optional V2.1 console must be deployed with access restricted to the installer only. No GitHub Actions or remote runtime is required.
 
 ## License
 
 MIT. Only publish code you are authorized to distribute.
+
+## V2.1 private web console
+
+- Upgrade the **same standalone Apps Script project**, not a second installation. Set MODE=OFF first, back up the workbook and configuration, and copy src/Code.gs, src/Manager.gs and src/Manager.html (HTML file named Manager). Keep the existing manifest and trigger configuration.
+- Set WEB_ADMIN_EMAIL privately to the approved sender/installer account; that account must also be in APPROVER_EMAILS.
+- Deploy as web app executing as yourself, with access **Only myself**. Never expose this console publicly. Verify active and effective account identity; if identity is unavailable, access fails closed.
+- Dashboard loads summary only. Recipients, templates and history load 25 rows at a time. Recipients loads template keys only, with a 500-template cap; template bodies are retrieved by exact key for sending.
+- Dropdown changes only the row's selected template. Checkbox approval requires an explicit confirmation on the web. Script writes do not fire the edit trigger; both approval routes call the same locked engine. A stale row snapshot, changed mode, existing reservation or sent timestamp blocks web approval. Refresh to see sheet edits; no background polling.
+- Test both routes in DRY_RUN, then TEST with a controlled mailbox before enabling LIVE. Never install both old and new projects against the same workbook. Review SENDING/REVIEW_REQUIRED manually; never clear them automatically.
+- The lock serializes script requests, not direct human edits or sorting in Google Sheets. Keep editing restricted to trusted staff and do not reorder or alter source rows during approvals. Deduplication remains per row within this installation, not across separate rows/campaigns.
+- The signature editor is preview-only; HTML signatures, multi-workbook sending and bulk approval are not implemented.
+- V2.1 validation: existing 16 pure helper checks and 10 simulated integration checks (mock Sheets, Session, Lock and MailApp) passed; client JavaScript parsed. No real email, Apps Script deployment or live spreadsheet was tested.
