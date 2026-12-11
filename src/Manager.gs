@@ -15,9 +15,9 @@ function protection_(sh,range,key,allowed){
 function findPair_(h){
  const positions=name=>h.map((v,i)=>v===name?i+1:0).filter(Boolean);
  const a=positions(SEA.sendHeader),b=positions(SEA.statusHeader);
- if(a.length||b.length){if(a.length!==1||b.length!==1)throw Error('Incomplete or duplicate Discord columns. Review manually.');return {sendCol:a[0],statusCol:b[0]}}
  const old=[];for(let i=0;i<h.length-3;i++)if(h.slice(i,i+4).join('|')==='Email Template|Approve Send|Email Status|Sent At')old.push({sendCol:i+2,statusCol:i+3,legacySentCol:i+4});
  if(old.length>1)throw Error('Multiple legacy layouts. Review manually.');
+ if(a.length||b.length){if(a.length!==1||b.length!==1||old.length)throw Error('Incomplete or conflicting Discord columns. Review manually.');return {sendCol:a[0],statusCol:b[0]}}
  return old[0]||null;
 }
 function managerConnect(req){
@@ -76,8 +76,8 @@ function managerState(view,offset){
  if(view!=='recipients')throw Error('Unknown view.');
  offset=Math.max(0,Math.floor(Number(offset)||0));const count=Math.max(0,Math.min(25,total-offset));
  const read=col=>count?sh.getRange(offset+2,col,count,1).getDisplayValues().flat():[];
- const names=read(c.nameCol),emails=read(c.emailCol),status=read(c.statusCol),boxes=read(c.sendCol),legacy=c.legacySentCol?read(c.legacySentCol):[];
- return {connected:true,id:c.id,gid:c.gid,mode:c.mode,total,offset,items:names.map((name,i)=>({row:offset+i+2,name,email:emails[i],status:status[i],checked:boxes[i]==='TRUE',legacySent:!!legacy[i],locked:!!legacy[i]||!retryable_(status[i])||boxes[i]==='TRUE'}))};
+ const names=read(c.nameCol),emails=read(c.emailCol),status=read(c.statusCol),boxes=count?sh.getRange(offset+2,c.sendCol,count,1).getValues().flat():[],legacy=c.legacySentCol?read(c.legacySentCol):[];
+ return {connected:true,id:c.id,gid:c.gid,mode:c.mode,total,offset,items:names.map((name,i)=>({row:offset+i+2,name,email:emails[i],status:status[i],checked:boxes[i]===true,legacySent:!!legacy[i],locked:!!legacy[i]||!retryable_(status[i])||boxes[i]===true}))};
 }
 function managerSaveMessage(m){
  admin_();return locked_(()=>{
