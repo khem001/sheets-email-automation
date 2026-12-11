@@ -1,0 +1,13 @@
+node_modules/
+coverage/
+.clasp.json
+.clasprc.json
+**/.clasp.json
+**/.clasprc.json
+.env
+.env.*
+!.env.example
+private/
+credentials*.json
+service-account*.json
+*.log
