@@ -1,5 +1,5 @@
 /**
- * Sheets Email Automation — V1.0.0 (MIT)
+ * Sheets Email Automation — V2.1 (MIT)
  * Standalone Apps Script. Configure Script Properties privately.
  * Never store actual spreadsheet IDs, recipients, or credentials in source.
  */
@@ -179,50 +179,60 @@ function loadTemplate_(ss,c,key,vars) {
   const sh=ss.getSheetByName(c.templates);
   if (!sh || !sameHeaders_(sh.getRange(1,1,1,3).getDisplayValues()[0],SEA.templateHeaders)) throw new Error('Templates unavailable.');
   if (!key || sh.getLastRow()<2) throw new Error('Choose a template.');
-  const matches=sh.getRange(2,1,sh.getLastRow()-1,3).getDisplayValues().filter(r=>r[0]===key);
+  const matches=sh.getRange(2,1,sh.getLastRow()-1,1).createTextFinder(key).matchEntireCell(true).matchCase(true).useRegularExpression(false).findAll();
   if (matches.length!==1) throw new Error('Template key must be unique.');
-  const subject=render_(matches[0][1],vars).trim(), body=render_(matches[0][2],vars);
+  const values=sh.getRange(matches[0].getRow(),2,1,2).getDisplayValues()[0];
+  const subject=render_(values[0],vars).trim(), body=render_(values[1],vars);
   if (!subject || /[\r\n]/.test(subject) || !body.trim()) throw new Error('Invalid template subject or body.');
   return {subject,body};
 }
 
-/** Installed handler only. No polling, no bulk sends, no implicit retry. */
+/** Sheet edits and the private web console share the same locked send engine. */
 function handleApprovalEdit(e) {
   const props=PropertiesService.getScriptProperties();
   if (!e || !e.range || e.value!=='TRUE' || !props.getProperty('TRIGGER_UID')) return;
-  const c=settings_();
-  if (!eventMatches_(e,c,props.getProperty('TRIGGER_UID'))) return;
   const lock=LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    const sh=e.range.getSheet(), row=e.range.getRow(), ss=e.source;
-    assertSource_(sh,c);
-    if (!sameHeaders_(sh.getRange(1,c.start,1,4).getDisplayValues()[0],SEA.headers)) throw new Error('Approval headers changed.');
-    if (e.range.isChecked()!==true) return;
+    const c=settings_();
+    if (!eventMatches_(e,c,props.getProperty('TRIGGER_UID'))) return;
+    return sendApprovedRow_(e.source,e.range.getSheet(),c,e.range.getRow(),eventActor_(e));
+  } finally { lock.releaseLock(); }
+}
+function assertApprovalSource_(sh,c) {
+  assertSource_(sh,c);
+  if (!sameHeaders_(sh.getRange(1,c.start,1,4).getDisplayValues()[0],SEA.headers)) throw new Error('Approval headers changed.');
+}
+/** Caller must hold ScriptLock, verify source and authenticate actor. */
+function sendApprovedRow_(ss,sh,c,row,actor) {
+    assertApprovalSource_(sh,c);
+    if (!Number.isInteger(row)||row<2||row>sh.getLastRow()) throw new Error('Invalid row.');
+    const approval=sh.getRange(row,c.start+1);
+    if (approval.isChecked()!==true) return 'NOT_APPROVED';
     const key=sh.getRange(row,c.start).getDisplayValue().trim();
     const status=sh.getRange(row,c.start+2), sent=sh.getRange(row,c.start+3);
-    if (SEA.terminal.includes(status.getDisplayValue()) || sent.getValue()!=='') return;
+    if (SEA.terminal.includes(status.getDisplayValue()) || sent.getValue()!=='') return 'ALREADY_PROCESSED';
     const eventId=Utilities.getUuid();
     const fail=(outcome)=>{
       status.setValue(outcome);
-      e.range.setValue(false);
+      approval.setValue(false);
       log_(ss,c,eventId,row,key,outcome);
+      return outcome;
     };
-    if (c.mode==='OFF') { fail('DISABLED'); return; }
-    const actor=eventActor_(e);
-    if (!actor || !c.approvers.includes(actor)) { fail('APPROVER_NOT_VERIFIED'); return; }
+    if (c.mode==='OFF') { return fail('DISABLED'); }
+    if (!actor || !c.approvers.includes(actor)) { return fail('APPROVER_NOT_VERIFIED'); }
     const name=sh.getRange(row,c.nameCol).getDisplayValue().trim();
     const email=sh.getRange(row,c.emailCol).getDisplayValue().trim();
-    if (!name || !validEmail_(email)) { fail('INVALID_RECIPIENT'); return; }
+    if (!name || !validEmail_(email)) { return fail('INVALID_RECIPIENT'); }
     let message;
     try { message=loadTemplate_(ss,c,key,{name,email}); }
-    catch (_) { fail('INVALID_TEMPLATE'); return; }
-    if (c.mode==='DRY_RUN') { fail('DRY_RUN_OK'); return; }
-    if (MailApp.getRemainingDailyQuota()<1) { fail('QUOTA_EXHAUSTED'); return; }
+    catch (_) { return fail('INVALID_TEMPLATE'); }
+    if (c.mode==='DRY_RUN') { return fail('DRY_RUN_OK'); }
+    if (MailApp.getRemainingDailyQuota()<1) { return fail('QUOTA_EXHAUSTED'); }
     // Recheck source before reservation. Only trusted editors may alter recipient data.
-    if (e.range.isChecked()!==true || sh.getRange(row,c.emailCol).getDisplayValue().trim()!==email ||
+    if (approval.isChecked()!==true || sh.getRange(row,c.emailCol).getDisplayValue().trim()!==email ||
         sh.getRange(row,c.nameCol).getDisplayValue().trim()!==name ||
-        sh.getRange(row,c.start).getDisplayValue().trim()!==key) { fail('ROW_CHANGED'); return; }
+        sh.getRange(row,c.start).getDisplayValue().trim()!==key) { return fail('ROW_CHANGED'); }
     status.setValue('SENDING');
     SpreadsheetApp.flush();
     log_(ss,c,eventId,row,key,c.mode==='TEST'?'TEST_RESERVED':'LIVE_RESERVED');
@@ -234,13 +244,14 @@ function handleApprovalEdit(e) {
       MailApp.sendEmail({to:test?c.testTo:email,subject:(test?'[TEST] ':'')+msg.subject,body:msg.body});
       if (test) {
         status.setValue('TEST_SENT');
-        e.range.setValue(false);
+        approval.setValue(false);
       } else {
         sent.setValue(new Date());
         status.setValue('SENT');
       }
       SpreadsheetApp.flush();
       log_(ss,c,eventId,row,key,test?'TEST_SENT':'SENT');
+      return test?'TEST_SENT':'SENT';
     } catch (_) {
       // Delivery may have happened before a write failed. Do not retry automatically.
       status.setValue('REVIEW_REQUIRED');
@@ -248,7 +259,6 @@ function handleApprovalEdit(e) {
       try { log_(ss,c,eventId,row,key,'REVIEW_REQUIRED'); } catch (_) {}
       throw new Error('Delivery state requires manual review; no automatic retry.');
     }
-  } finally { lock.releaseLock(); }
 }
 
 function disableAutomation() {
