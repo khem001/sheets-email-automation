@@ -1,4 +1,4 @@
-/** V2 administrator web console. Deploy only to yourself. V1 trigger remains unchanged. */
+/** V2 administrator web console. Deploy only to yourself. Both channels use the shared send engine. */
 function webAdmin_() {
   const p=PropertiesService.getScriptProperties();
   const actor=Session.getActiveUser().getEmail().toLowerCase();
@@ -21,8 +21,15 @@ function managerState(view,offset){
  }
  if(view==='recipients'){
  const total=Math.max(0,sh.getLastRow()-1),n=Math.max(0,Math.min(limit,total-offset));
- const names=n?sh.getRange(offset+2,c.nameCol,n,1).getDisplayValues():[],emails=n?sh.getRange(offset+2,c.emailCol,n,1).getDisplayValues():[],status=n?sh.getRange(offset+2,c.start+2,n,1).getDisplayValues():[];
- return {items:names.map((r,i)=>[offset+i+2,r[0],emails[i][0],status[i][0]]),total,offset};
+ assertApprovalSource_(sh,c);
+ const names=n?sh.getRange(offset+2,c.nameCol,n,1).getDisplayValues():[],emails=n?sh.getRange(offset+2,c.emailCol,n,1).getDisplayValues():[],meta=n?sh.getRange(offset+2,c.start,n,4).getValues():[];
+ const ts=ss.getSheetByName(c.templates);
+ if(!ts||!sameHeaders_(ts.getRange(1,1,1,3).getDisplayValues()[0],SEA.templateHeaders))throw new Error('Templates unavailable.');
+ const count=Math.max(0,ts.getLastRow()-1);
+ if(count>500)throw new Error('Template limit for dropdown: 500. Archive unused templates first.');
+ const keys=count?ts.getRange(2,1,count,1).getDisplayValues().flat().filter(Boolean):[];
+ return {items:names.map((r,i)=>[offset+i+2,r[0],emails[i][0],String(meta[i][2]||''),String(meta[i][0]||''),meta[i][1]===true,Boolean(meta[i][3])]),total,offset,keys:[...new Set(keys)],mode:c.mode,sourceId:c.id,sourceSheet:c.sheet};
+
  }
  throw new Error('Unknown view');
 }
@@ -45,5 +52,34 @@ function managerSaveTemplate(key,subject,body){
  const keys=s.getLastRow()>1?s.getRange(2,1,s.getLastRow()-1,1).getDisplayValues().flat():[];
  const hits=keys.map((k,i)=>k===key?i+2:0).filter(Boolean);if(hits.length>1)throw new Error('Duplicate key.');
  s.getRange(hits[0]||s.getLastRow()+1,1,1,3).setValues([[key,safeCell_(subject),safeCell_(body)]]);return true;
+ }finally{lock.releaseLock();}
+}
+
+/** Snapshot checks prevent approval of a stale or moved row. No client-supplied message is sent. */
+function managerRowAction(action,snapshot,key){
+ webAdmin_();
+ if(!['select','approve'].includes(action)||!snapshot||!Number.isInteger(snapshot.row))throw new Error('Invalid request.');
+ const lock=LockService.getScriptLock();lock.waitLock(30000);
+ try{
+  const c=settings_(),actor=Session.getActiveUser().getEmail().toLowerCase();
+  if(!c.approvers.includes(actor))throw new Error('Approver not authorized.');
+  if(snapshot.id!==c.id||snapshot.sheet!==c.sheet||snapshot.mode!==c.mode)throw new Error('Source or mode changed. Refresh.');
+  const ss=SpreadsheetApp.openById(c.id),sh=ss.getSheetByName(c.sheet),row=snapshot.row;
+  assertApprovalSource_(sh,c);
+  if(row<2||row>sh.getLastRow())throw new Error('Row moved. Refresh.');
+  const name=sh.getRange(row,c.nameCol).getDisplayValue(),email=sh.getRange(row,c.emailCol).getDisplayValue();
+  const cells=sh.getRange(row,c.start,1,4).getValues()[0];
+  if(name!==snapshot.name||email!==snapshot.email||String(cells[0]||'')!==snapshot.key||String(cells[2]||'')!==snapshot.status||Boolean(cells[3])!==snapshot.sent||(cells[1]===true)!==snapshot.checked)throw new Error('Row changed. Refresh.');
+  if(SEA.terminal.includes(String(cells[2]))||cells[3]!==''||cells[1]===true)throw new Error('Already approved or reserved. Review in sheet.');
+  if(action==='select'){
+   key=String(key||'');
+   if(key)loadTemplate_(ss,c,key,{name:'Test User',email:'test@example.invalid'});
+   sh.getRange(row,c.start).setValue(safeCell_(key));SpreadsheetApp.flush();
+   return 'TEMPLATE_SAVED';
+  }
+  if(c.mode==='OFF')throw new Error('Automation is OFF.');
+  if(!snapshot.key||!name.trim()||!validEmail_(email.trim()))throw new Error('Select a template and valid recipient.');
+  sh.getRange(row,c.start+1).setValue(true);SpreadsheetApp.flush();
+  return sendApprovedRow_(ss,sh,c,row,actor);
  }finally{lock.releaseLock();}
 }
