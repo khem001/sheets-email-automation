@@ -33,10 +33,10 @@ function optionalHeaders_(sh,c){
 }
 function duplicateDelivery_(c,row,email){
  // Under the same ScriptLock as the send. Includes paused tabs; never trust UI flags.
- const normalized=email.trim().toLowerCase();
+ const normalized=email.trim().toLowerCase();let scanned=0;
  for(const other of tabs_()){
   const sh=source_(other),n=Math.max(0,sh.getLastRow()-1);
-  if(n>20000)throw Error('Duplicate check requires tabs with at most 20,000 rows.');
+  scanned+=n;if(n>20000||scanned>40000)throw Error('Duplicate check row limit exceeded.');
   for(let start=0;start<n;start+=2000){
    const count=Math.min(2000,n-start),read=col=>sh.getRange(start+2,col,count,1).getDisplayValues().flat();
    const emails=read(other.emailCol);
