@@ -1,3 +1,17 @@
+# Discord Email Manager V3.4 — scoped reads and persistent pagination
+
+**Current behavior overrides older fixed-cap and pagination notes below.**
+
+- Removed the application-defined maximum of 12 tabs, 20,000 rows per tab and 40,000 rows total. One registered Google Sheets workbook and one installable edit trigger remain. Google quotas, Script Properties capacity and runtime still apply.
+- Normal single-tab list/search reads only the selected tab's mapped columns in batches of 2,000. All-tab views and Dashboard necessarily aggregate registered tabs. The explicit duplicate/review filters additionally scan only email/status/legacy evidence from other registered tabs. Ordinary selected-tab duplicate indicators are scoped to that tab and labeled accordingly.
+- Every LIVE send still checks all registered tabs, including paused tabs, under ScriptLock. Uses Sheets TextFinder literal case-insensitive candidate lookup in the email column and verifies normalized full email equality before reading matching rows' status and legacy timestamp. No full-column array download for the live duplicate gate. Lookup failure stops sending; no cached results authorize sending.
+- Read loops check a 240-second budget and reject incomplete results. This is a cooperative time guard, not a guarantee that a single Google service call cannot exceed its own runtime. Exact totals/search/sort still scan selected mapped columns; very large selections may time out or hit memory/service limits. No new background job, polling, cache or database.
+- Recipients remembers offset when leaving for Settings, Sheets, Editor or Dashboard and returning; current search/package filters remain in the running page. Last unfiltered-by-text/package offset, tab, status, sort and page size persist locally, without storing names, emails, search strings or package values. Changing filters or page size resets page one. A shrinking result set clamps to the last available page.
+- Numbered page buttons show first/last and nearby pages, with an explicit jump-to-page field. Still supports 25/50/100/200 per page. Refreshing re-reads source data, not stale cached customer data.
+- Mock verification: 15 backend assertions (scoped reads, cross-tab audits, exact duplicate gate, >20,000 rows, deadline and clamping); six pager model assertions; client JS syntax and static ID checks. Browser/real Sheets TextFinder performance, live mail, and deployment remain untested.
+
+---
+
 # Discord Email Manager V3.3 — multi-tab
 
 **Current instructions (supersede older single-tab sections below).** One workbook, up to 12 saved tabs (e.g. 07 and 08), one installable edit trigger for that workbook. Add each tab via Google Sheets → inspect workbook → choose tab → confirm mapping → save. Reuse existing system columns. Each tab starts OFF; reconnecting one pauses that tab, not other tabs unless trigger replacement is necessary. Configure each tab's mode independently in Settings; Dashboard stop pauses all. Editing the shared email requires all tabs OFF. Disconnect pauses all and removes this project's trigger, but retains mappings and sheet data. Reconnect to restore the trigger; do not connect a second workbook to this installation.
