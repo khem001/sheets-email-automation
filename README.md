@@ -1,3 +1,9 @@
+# SBR Discord Email Manager V3.5 — editable follow-up
+
+Adds SBR wordmark from InternFlow, an explicitly mapped editable follow-up text column and a per-row save/cancel UI. Verified source headers: 07 Call List and 08 All Skill Pass both use column J for ผลการติดตาม, B for name, D for email and F for package. Reconnect each registered tab and confirm mapping; do not hardcode workbook IDs. No new system columns or triggers. Follow-up reads are restricted to the current page; writes use literal text, verify row identity/header/previous value, and reject formulas, validation, merged or uneditable cells. Drafts stay in page memory only; no automatic send or save. ScriptLock serializes app writes but does not make concurrent manual Sheets edits atomic. Rich-text runs in a saved follow-up cell are replaced by plain text; cell formatting is retained. No actual sheet changes or real deployment in this revision. Offline preview uses synthetic data; browser interaction and mock write guard tests passed.
+
+---
+
 # Discord Email Manager V3.4 — scoped reads and persistent pagination
 
 **Current behavior overrides older fixed-cap and pagination notes below.**
