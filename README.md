@@ -1,3 +1,23 @@
+# Private HTML template integration (V4 candidate)
+
+This branch extends the V3.7 production source; it is NOT a recovery of the V3.9 offline UI. Do not deploy until a disposable spreadsheet and authorized mailbox pass QA. No real mail was sent during development.
+
+Keep the private JSON and assets in restricted company Drive, accessible only to the approved sender. Never commit them. Remove all former recipient information from the source message. Use {{name}} and {{email}} in text positions only. Create a UTF-8 JSON file with this schema:
+
+```json
+{
+  "version": 1,
+  "subject": "Discord invitation",
+  "body": "Hello {{name}}",
+  "htmlBody": "<p>Hello {{name}}</p>",
+  "assets": []
+}
+```
+
+Each asset is {"kind":"attachment" or "inline", "name":"filename.ext", "fileId":"private Drive file ID", "sha256":"64-character lowercase SHA-256 of original binary", "cid":"image1" (inline only)}. HTML references inline assets using src="cid:image1". Use exported original MIME files and their byte hashes, not a screenshot. JSON limit 512 KiB; total assets 18 MiB; max 30 assets. Original JSON schema from the offline template is not yet verified and may need conversion. HTML preview blocks remote resources; inline preview capped at 1 MiB, actual send uses the verified blobs. Exact appearance varies by email client. Review external URLs/tracking and confidential attachment content before approving.
+
+Deploy the same private Apps Script project with src/PrivateMail.gs, Code.gs, Manager.gs, Manager.html and appsscript.json; authorize the added Drive read-only scope. Keep all tabs OFF first. In Email Editor select Edit and connect the restricted JSON. The JSON SHA-256 is pinned; each asset is verified against its declared SHA-256 on every composition. Changed, inaccessible, or invalid content fails closed, no silent fallback. Plain text template remains available only via explicit switch. Review the saved preview. Reuse existing 07/08 mapping, two columns and one trigger. DRY_RUN verifies composition without sending; TEST only to approved controlled mailbox; LIVE only after administrator verification. Click individual recipient checkboxes, never automatically send to all rows. No data changes on deployment alone; check actual behavior before enabling LIVE. Existing triggers may need reauthorization after adding scopes.
+
 # SBR Discord Email Manager — V3.7 email-focused source update
 
 The editable follow-up field introduced in V3.5 has been removed from the production recipient table, mapping UI and backend. The follow-up page reader and save RPC no longer exist. Existing spreadsheet data and column J remain untouched; legacy follow-up mapping properties are ignored and omitted from new configurations. The mail engine, per-tab configuration, duplicate protection and pagination are unchanged. Optional read-only recipient details remain available when mapped. No deployment or real Sheets edits were performed. V3.6 dashboard graphs and unified Settings, and V3.6.1 full-width sidebar toggle, currently belong to the offline preview and have not yet been ported to this production branch. Deploy only after integrating and testing the desired production UI.
