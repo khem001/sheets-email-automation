@@ -117,7 +117,7 @@ function managerState(view,offset,filters){
  const sh=source_(c);
  if(c.packageCol&&header_(sh,c.packageCol)!==c.packageHeader)throw Error('Package header changed. Reconnect.');
  if(view!=='dashboard'&&view!=='recipients')throw Error('Unknown view.');
- const index=recipientIndex_(sh,c);
+ const index=recipientIndex_(sh,view==='dashboard'?{...c,packageCol:0}:c);
  if(view==='dashboard')return {connected:true,mode:c.mode,quota:MailApp.getRemainingDailyQuota(),total:index.summary.total,sheet:sh.getName(),summary:index.summary};
  const f=queryOptions_(filters),filtered=filterRows_(index.rows,f),total=filtered.length;
  offset=Math.max(0,Math.floor(Number(offset)||0));offset=Math.min(offset,Math.max(0,Math.floor((total-1)/f.size)*f.size));
