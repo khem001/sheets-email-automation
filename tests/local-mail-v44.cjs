@@ -1,0 +1,22 @@
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),assert=require('node:assert/strict');
+const src=['Code.gs','ManagerBackend.gs','PrivateMail.gs'].map(n=>fs.readFileSync(path.join(__dirname,'../src',n),'utf8')).join('\n');
+const store={};const p={getProperty:k=>store[k]??null,getProperties:()=>({...store}),setProperty:(k,v)=>{store[k]=v},setProperties:o=>Object.assign(store,o),deleteProperty:k=>delete store[k]};
+const utilities={newBlob:(v,mime='text/plain',name='')=>{const b=Buffer.from(v);return {getBytes:()=>[...b],getDataAsString:()=>b.toString('utf8'),getContentType:()=>mime,getName:()=>name}},base64Encode:b=>Buffer.from(b).toString('base64'),base64Decode:s=>[...Buffer.from(s,'base64')],computeDigest:(_,b)=>[...crypto.createHash('sha256').update(Buffer.from(b)).digest()],DigestAlgorithm:{SHA_256:'sha256'},getUuid:()=>crypto.randomUUID()};
+const run=new Function('Utilities','p','assert',src+String.raw`
+props_=()=>p;admin_=()=> 'owner@example.invalid';locked_=f=>f();
+const realTabs=tabs_;let current=[];tabs_=()=>current;
+const sample={version:1,subject:'Join',body:'Hello',htmlBody:'<p>Hello<img src="cid:logo"></p>',assets:[{kind:'inline',name:'logo.png',mimeType:'image/png',cid:'logo',dataBase64:'AQID'}]};
+const raw=JSON.stringify(sample);
+p.setProperty(LEGACY_PRIVATE_MAIL_KEY,'{"id":"old"}');assert.throws(()=>message_());assert.ok(managerEditorState_().templateError);
+current=[{mode:'ON'}];assert.throws(()=>managerUsePrivateTemplate(raw));current=[];
+assert.equal(managerUsePrivateTemplate(raw),true);assert.equal(compose_(message_()).inlineImages.logo.getName(),'logo.png');assert.ok(managerEditorState_().previewHtml.includes('data:image/png;base64,AQID'));
+assert.throws(()=>managerUsePrivateTemplate(JSON.stringify({...sample,body:'{{name}}'})));assert.equal(message_().body,'Hello');
+assert.throws(()=>managerUsePrivateTemplate(JSON.stringify({...sample,assets:[{...sample.assets[0],dataBase64:undefined,fileId:'old'}]})));
+assert.throws(()=>managerUsePrivateTemplate(JSON.stringify({...sample,body:'x'.repeat(123000)})));
+const old=privateMailConfig_();assert.equal(managerUsePrivateTemplate(JSON.stringify({...sample,subject:'New'})),true);assert.equal(message_().subject,'New');assert.equal(p.getProperty(MAIL_CHUNK_PREFIX+old.gen+':0'),null);
+const cfg=privateMailConfig_();p.setProperty(MAIL_CHUNK_PREFIX+cfg.gen+':0','YQ==');assert.throws(()=>message_());
+managerUsePlainTemplate();assert.throws(()=>message_());assert.equal(privateMailConfig_(),null);
+tabs_=realTabs;p.setProperty(TAB_PREFIX+'book:7',JSON.stringify({id:'book',gid:7,mode:'ON'}));assert.equal(tabs_()[0].mode,'OFF');saveTab_({...tabs_()[0],mode:'ON'});assert.equal(tabs_()[0].mode,'ON');
+return 'V4.4 local import checks passed';
+`);
+console.log(run(utilities,p,assert));

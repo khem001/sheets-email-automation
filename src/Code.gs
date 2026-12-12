@@ -1,4 +1,4 @@
-/** Discord Email Manager V4.3 — manual approval, fixed email content from Sheet or web; one shared send engine. */
+/** Discord Email Manager V4.4 — manual approval, fixed email content from Sheet or web; one shared send engine. */
 const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมล Discord',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','ON']});
 function props_(){return PropertiesService.getScriptProperties()}
 function admin_(){
@@ -13,7 +13,7 @@ const TAB_PREFIX='DISCORD_TAB_V33:';
 function manualConfig_(c){const {testTo,...rest}=c;return {...rest,mode:c.mode==='ON'?'ON':'OFF'}}
 function tabs_(){
  const p=props_(),all=p.getProperties();
- const tabs=Object.keys(all).filter(k=>k.startsWith(TAB_PREFIX)).map(k=>manualConfig_(JSON.parse(all[k])));
+ const tabs=Object.keys(all).filter(k=>k.startsWith(TAB_PREFIX)).map(k=>{const c=JSON.parse(all[k]);return manualConfig_({...c,mode:c.localImportVersion===44?c.mode:'OFF'})});
  if(tabs.length)return tabs.sort((a,b)=>String(a.sheet).localeCompare(String(b.sheet),'th',{numeric:true}));
  const old=config_();return old?[manualConfig_({...old,mode:'OFF',legacyUpgrade:true})]:[];
 }
@@ -25,7 +25,7 @@ function saveTab_(c){
   p.setProperty(SEA.config,JSON.stringify(manualConfig_({...old,mode:'OFF'})));
   p.setProperty(TAB_PREFIX+old.id+':'+old.gid,JSON.stringify(manualConfig_({...old,mode:'OFF',legacyUpgrade:true})));
  }
- const serialized=JSON.stringify(manualConfig_(c));if(Utilities.newBlob(serialized).getBytes().length>7500)throw Error('Tab configuration too large.');
+ const serialized=JSON.stringify(manualConfig_({...c,localImportVersion:44}));if(Utilities.newBlob(serialized).getBytes().length>7500)throw Error('Tab configuration too large.');
  p.setProperty(TAB_PREFIX+c.id+':'+c.gid,serialized);
 }
 function optionalHeaders_(sh,c){
@@ -74,7 +74,7 @@ function snapshot_(sh,c,row){
 }
 function sameSnapshot_(a,b){return ['row','name','email','checked','status','legacySent'].every(k=>a[k]===b[k])}
 function message_(){
- const cfg=privateMailConfig_();if(cfg)return privateMailRead_(cfg.id,cfg.hash);
+ const cfg=privateMailConfig_();if(cfg)return privateMailRead_(cfg);
  const raw=props_().getProperty(SEA.mail);if(!raw)throw Error('Save the Discord email first.');
  const m=JSON.parse(raw);if(!m.subject||!m.body||/[\r\n]/.test(m.subject))throw Error('Invalid email.');return m;
 }

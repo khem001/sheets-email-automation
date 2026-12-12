@@ -1,3 +1,19 @@
+# V4.4 — Local portable email template, no Drive access
+
+Upgrade the same private Apps Script project, not a new installation. All existing tabs without the V4.4 configuration marker are treated OFF; reconnect or explicitly enable only after verifying settings and template. No automatic send, polling, new trigger or new spreadsheet. Existing delivery evidence is retained. The duplicate filename is fixed: ManagerBackend.gs and Manager.html. The editor's doGet returns Manager.html; it is not a diagnostic stub.
+
+Manifest removes drive.readonly. Admin identity guard stays in place. Keep WEB_ADMIN_EMAIL set to the authorized Workspace account; execute as Me, Only myself. Test /dev first, then update the existing deployment to a new version. Removal of the Drive scope is a troubleshooting step, not proof that the Workspace URL issue is fixed.
+
+In Email Editor, choose a portable UTF-8 JSON file from your device, import and inspect the preview before enabling sending. No Drive ID lookup. Never commit actual company content or credentials. Format:
+```json
+{"version":1,"subject":"Discord invitation","body":"Hello customer","htmlBody":"<p>Hello customer</p>","assets":[]}
+```
+Each optional asset: kind attachment or inline, name, mimeType, dataBase64 (actual original bytes as base64); inline also requires cid and corresponding cid: reference in HTML. Optional sha256 is verified. Old Drive-ID JSON must be converted locally by embedding original bytes; it will not silently send. Max 120 KiB UTF-8 JSON total including base64, up to 20 assets. Large templates require a different storage design; do not shrink or alter company assets without approval. Private Script Properties hold versioned chunks with an integrity hash; only approved script editors should have access. A single file is stored and reused for both manual send channels. Legacy Drive reference blocks sending until import or explicit switch to plain text. All tabs OFF required to edit. No old recipient data or merge variables. Verify actual email fidelity in a controlled mailbox.
+
+Run node tests/manual-sending-v42.cjs, node tests/selftest.cjs and node tests/local-mail-v44.cjs. These are isolated tests, not actual Workspace delivery tests. Do not enable customer tabs until real QA. Only push src (clasp rootDir). If a local rename was staged in Codespaces, back up/stash it before pulling this commit; do not reapply the superseded rename.
+
+---
+
 ## V4.3 — Fixed generic email
 
 Use the same approved private email content for every manually selected recipient. Recipient name remains visible for identification in the recipient list, but neither name nor email address is merged into the message; only the actual recipient address is used for delivery. Blank names do not block delivery to a valid selected address. Remove any old merge placeholders and recipient-specific text from both plain and HTML templates while all tabs are OFF; templates containing legacy placeholders are rejected. Re-approve the private JSON and verify the exact preview. Keep the actual company template and assets in restricted Drive, never in this public repository. No actual email is sent by updating the repository.
