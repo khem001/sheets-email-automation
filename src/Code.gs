@@ -1,4 +1,4 @@
-/** Discord Email Manager V3 — one invite, two sheet columns, one edit trigger. */
+/** Discord Email Manager V4.1 — manual approval from Sheet or web; one shared send engine. */
 const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมล Discord',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','DRY_RUN','TEST','LIVE']});
 function props_(){return PropertiesService.getScriptProperties()}
 function admin_(){
@@ -86,8 +86,9 @@ function handleApprovalEdit(e){
  if(!eventMatches_(e,select()))return;
  return locked_(()=>{const c=select();if(!eventMatches_(e,c))return;const sh=source_(c);return sendApprovedRow_(sh,c,e.range.getRow(),eventActor_(e))});
 }
-function sendApprovedRow_(sh,c,row,actor){
+function sendApprovedRow_(sh,c,row,actor,expected){
  const before=snapshot_(sh,c,row),box=sh.getRange(row,c.sendCol),status=sh.getRange(row,c.statusCol);
+ if(expected&&!sameSnapshot_(expected,before))throw Error('Row changed after approval. Refresh and review checkbox. No email sent.');
  if(!before.checked)return 'NOT_APPROVED';
  if(before.legacySent||!retryable_(before.status))return 'ALREADY_PROCESSED_OR_REVIEW';
  const eventId=Utilities.getUuid();
@@ -103,7 +104,7 @@ function sendApprovedRow_(sh,c,row,actor){
  if(c.mode==='TEST'&&!validEmail_(c.testTo))return fail('INVALID_TEMPLATE');
  if(c.mode==='LIVE'){try{if(duplicateDelivery_(c,row,email))return fail('DUPLICATE_DELIVERY')}catch(_){return fail('DUPLICATE_CHECK_FAILED')}}
  if(MailApp.getRemainingDailyQuota()<1)return fail('QUOTA_EXHAUSTED');
- if(!sameSnapshot_(before,snapshot_(sh,c,row)))return fail('ROW_CHANGED');
+ if(!sameSnapshot_(before,snapshot_(sh,c,row)))throw Error('Row changed during checks. Review row and checkbox. No email sent.');
  record('SENDING');SpreadsheetApp.flush();
  try{
   MailApp.sendEmail({...msg,to:c.mode==='TEST'?c.testTo:email,subject:(c.mode==='TEST'?'[TEST] ':'')+msg.subject});
