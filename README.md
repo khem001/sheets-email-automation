@@ -1,3 +1,11 @@
+# V4.5 — Simplified private deployment and isolated page test
+
+This version removes the redundant WEB_ADMIN_EMAIL and ActiveUser identity checks. The manifest explicitly configures MYSELF / USER_DEPLOYING. The web app MUST be deployed as Me and Only myself; never deploy to domain, anyone or anonymous. Archive any obsolete broadly accessible deployments. The backend uses the effective Google account for approval attribution and fails if it is unavailable; sheet trigger actor verification and per-tab approver lists remain. The normal doGet has no identity check or spreadsheet/file reads. Append ?health=1 to the private /dev URL to test a minimal HTML response without loading the app. It exposes no customer information and sends nothing. If both normal and health pages fail, inspect project/deployment authorization or Google HTML delivery; source changes cannot prove a fix. Existing tabs pause on upgrade again. No Drive scope, no new trigger, no automatic send. Preserve the same Script ID, mappings and history.
+
+Run the existing tests plus node tests/private-web-v45.cjs. Check actual private deployment settings before opening or enabling any tab. No real Workspace deployment or mail delivery is performed by this source update.
+
+---
+
 # V4.4 — Local portable email template, no Drive access
 
 Upgrade the same private Apps Script project, not a new installation. All existing tabs without the V4.4 configuration marker are treated OFF; reconnect or explicitly enable only after verifying settings and template. No automatic send, polling, new trigger or new spreadsheet. Existing delivery evidence is retained. The duplicate filename is fixed: ManagerBackend.gs and Manager.html. The editor's doGet returns Manager.html; it is not a diagnostic stub.
