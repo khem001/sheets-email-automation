@@ -15,7 +15,7 @@ function privateMailRead_(id,pin){
  const names=new Set(),cids=new Set();let total=0;
  const loaded=assets.map(x=>{
   if(!x||!['attachment','inline'].includes(x.kind)||typeof x.name!=='string'||!x.name.trim()||x.name.length>200||/[\r\n\\/]/.test(x.name)||!/^[a-f0-9]{64}$/i.test(x.sha256||''))throw Error('Invalid asset descriptor.');
-  if(x.kind==='inline'){if(!/^[A-Za-z0-9_.@-]{1,100}$/.test(x.cid||'')||cids.has(x.cid)||!m.htmlBody.includes('cid:'+x.cid))throw Error('Invalid inline image CID.');cids.add(x.cid)}
+  if(x.kind==='inline'){if(!/^[A-Za-z0-9_.@-]{1,100}$/.test(x.cid||'')||['__proto__','prototype','constructor'].includes(x.cid)||cids.has(x.cid)||!m.htmlBody.includes('cid:'+x.cid))throw Error('Invalid inline image CID.');cids.add(x.cid)}
   else {if(names.has(x.name))throw Error('Duplicate attachment name.');names.add(x.name)}
   const file=DriveApp.getFileById(mailFileId_(x.fileId));total+=file.getSize();if(total>PRIVATE_ATTACHMENT_LIMIT)throw Error('Attachment size budget exceeded.');
   const blob=file.getBlob(),data=blob.getBytes();if(data.length!==file.getSize()||sha256Mail_(data)!==x.sha256.toLowerCase())throw Error('Asset bytes changed or unavailable.');
@@ -49,8 +49,9 @@ function managerEditorState_(){
  // No silent fallback to the old plain message on a revoked or modified file.
  try{
   const m=privateMailRead_(cfg.id,cfg.hash),msg=composePrivate_(m,{name:'Test User',email:'test@example.invalid'});
-  let preview=msg.htmlBody,budget=0;
-  for(const x of m.assets.filter(x=>x.kind==='inline')){budget+=x.size;if(budget<=1024*1024){const uri='data:'+x.blob.getContentType()+';base64,'+Utilities.base64Encode(x.blob.getBytes());preview=preview.split('cid:'+x.cid).join(uri)}}
+  let preview=msg.htmlBody,budget=0;const previewImages=new Map();
+  for(const x of m.assets.filter(x=>x.kind==='inline')){budget+=x.size;if(budget<=1024*1024){const uri='data:'+x.blob.getContentType()+';base64,'+Utilities.base64Encode(x.blob.getBytes());previewImages.set(x.cid,uri)}}
+  preview=preview.replace(/cid:([A-Za-z0-9_.@-]+)/gi,(whole,cid)=>previewImages.get(cid)||whole);
   return {privateActive:true,message:{subject:m.subject,body:m.body,signature:''},previewHtml:preview,assets:m.assets.map(x=>({name:x.name,kind:x.kind,size:x.size}))};
  }catch(e){return {privateActive:true,message:{},templateError:String(e.message||e)}}
 }
