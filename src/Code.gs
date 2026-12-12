@@ -1,5 +1,5 @@
-/** Discord Email Manager V4.1 — manual approval from Sheet or web; one shared send engine. */
-const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมล Discord',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','DRY_RUN','TEST','LIVE']});
+/** Discord Email Manager V4.2 — manual approval from Sheet or web; one shared send engine. */
+const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมล Discord',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','ON']});
 function props_(){return PropertiesService.getScriptProperties()}
 function admin_(){
  const p=props_(),actor=String(Session.getActiveUser().getEmail()||'').toLowerCase(),owner=String(p.getProperty('WEB_ADMIN_EMAIL')||'').trim().toLowerCase();
@@ -9,21 +9,23 @@ function admin_(){
 function config_(){const raw=props_().getProperty(SEA.config);return raw?JSON.parse(raw):null}
 // Keep each tab in its own private property (not a copy of customer data).
 const TAB_PREFIX='DISCORD_TAB_V33:';
+// Old mode settings never enable actual sending after upgrade.
+function manualConfig_(c){const {testTo,...rest}=c;return {...rest,mode:c.mode==='ON'?'ON':'OFF'}}
 function tabs_(){
  const p=props_(),all=p.getProperties();
- const tabs=Object.keys(all).filter(k=>k.startsWith(TAB_PREFIX)).map(k=>JSON.parse(all[k]));
+ const tabs=Object.keys(all).filter(k=>k.startsWith(TAB_PREFIX)).map(k=>manualConfig_(JSON.parse(all[k])));
  if(tabs.length)return tabs.sort((a,b)=>String(a.sheet).localeCompare(String(b.sheet),'th',{numeric:true}));
- const old=config_();return old?[{...old,mode:'OFF',legacyUpgrade:true}]:[];
+ const old=config_();return old?[manualConfig_({...old,mode:'OFF',legacyUpgrade:true})]:[];
 }
 function tab_(id,gid){return tabs_().find(c=>c.id===id&&c.gid===Number(gid))||null}
 function saveTab_(c){
  const p=props_(),old=config_();
  // Preserve the legacy tab on first V3.3 write, always paused on migration.
  if(old&&!p.getProperty(TAB_PREFIX+old.id+':'+old.gid)){
-  p.setProperty(SEA.config,JSON.stringify({...old,mode:'OFF'}));
-  p.setProperty(TAB_PREFIX+old.id+':'+old.gid,JSON.stringify({...old,mode:'OFF',legacyUpgrade:true}));
+  p.setProperty(SEA.config,JSON.stringify(manualConfig_({...old,mode:'OFF'})));
+  p.setProperty(TAB_PREFIX+old.id+':'+old.gid,JSON.stringify(manualConfig_({...old,mode:'OFF',legacyUpgrade:true})));
  }
- const serialized=JSON.stringify(c);if(Utilities.newBlob(serialized).getBytes().length>7500)throw Error('Tab configuration too large.');
+ const serialized=JSON.stringify(manualConfig_(c));if(Utilities.newBlob(serialized).getBytes().length>7500)throw Error('Tab configuration too large.');
  p.setProperty(TAB_PREFIX+c.id+':'+c.gid,serialized);
 }
 function optionalHeaders_(sh,c){
@@ -34,7 +36,7 @@ function optionalHeaders_(sh,c){
 function readDeadline_(){return Date.now()+240000}
 function checkReadTime_(deadline){if(Date.now()>=deadline)throw Error('Read time budget reached. Select a smaller tab or try again. No partial results used.')}
 function duplicateDelivery_(c,row,email){
- // Live authority: exact email lookup in every registered tab, including OFF.
+ // Send authority: exact email lookup in every registered tab, including OFF.
  // Do not use cached UI flags or read entire email/status columns into memory.
  const normalized=email.trim().toLowerCase(),deadline=readDeadline_(),ss=SpreadsheetApp.openById(c.id);
  for(const other of tabs_()){
@@ -94,22 +96,18 @@ function sendApprovedRow_(sh,c,row,actor,expected){
  const eventId=Utilities.getUuid();
  const record=code=>{status.setValue(code+' | '+stamp_());console.log(JSON.stringify({eventId,sheetId:c.gid,row,code}));return code};
  const fail=code=>{record(code);box.setValue(false);SpreadsheetApp.flush();return code};
- if(c.mode==='OFF')return fail('DISABLED');
+ if(c.mode!=='ON')return fail('DISABLED');
  if(!actor||!c.approvers.includes(actor))return fail('APPROVER_NOT_VERIFIED');
  const name=before.name.trim(),email=before.email.trim();
  if(!name||!validEmail_(email))return fail('INVALID_RECIPIENT');
- let m,msg;try{m=message_();msg=compose_(m,c.mode==='TEST'?{name:'Test User',email:'test@example.invalid'}:{name,email})}catch(_){return fail('INVALID_TEMPLATE')}
- if(c.mode==='DRY_RUN')return fail('DRY_RUN_OK');
- if(!['TEST','LIVE'].includes(c.mode))return fail('DISABLED');
- if(c.mode==='TEST'&&!validEmail_(c.testTo))return fail('INVALID_TEMPLATE');
- if(c.mode==='LIVE'){try{if(duplicateDelivery_(c,row,email))return fail('DUPLICATE_DELIVERY')}catch(_){return fail('DUPLICATE_CHECK_FAILED')}}
+ let m,msg;try{m=message_();msg=compose_(m,{name,email})}catch(_){return fail('INVALID_TEMPLATE')}
+ try{if(duplicateDelivery_(c,row,email))return fail('DUPLICATE_DELIVERY')}catch(_){return fail('DUPLICATE_CHECK_FAILED')}
  if(MailApp.getRemainingDailyQuota()<1)return fail('QUOTA_EXHAUSTED');
  if(!sameSnapshot_(before,snapshot_(sh,c,row)))throw Error('Row changed during checks. Review row and checkbox. No email sent.');
  record('SENDING');SpreadsheetApp.flush();
  try{
-  MailApp.sendEmail({...msg,to:c.mode==='TEST'?c.testTo:email,subject:(c.mode==='TEST'?'[TEST] ':'')+msg.subject});
-  const result=record(c.mode==='TEST'?'TEST_SENT':'SENT');
-  if(c.mode==='TEST')box.setValue(false);
+  MailApp.sendEmail({...msg,to:email});
+  const result=record('SENT');
   SpreadsheetApp.flush();return result;
  }catch(_){try{record('REVIEW_REQUIRED');SpreadsheetApp.flush()}catch(_){}throw Error('Delivery uncertain. Review sender mailbox. Never retry automatically.')}
 }
