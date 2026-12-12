@@ -132,8 +132,9 @@ function managerState(view,offset,filters){
  const track=(key,terminal)=>{if(!validEmail_(key))return;freq.set(key,(freq.get(key)||0)+1);if(terminal)delivered.add(key)};
  for(const c of selected){
   checkReadTime_(deadline);const sh=source_(c,ss),readPackage=view==='recipients';
-  if(readPackage&&c.packageCol&&header_(sh,c.packageCol)!==c.packageHeader)throw Error('Package header changed. Reconnect.');
-  const idx=recipientIndex_(sh,readPackage?c:{...c,packageCol:0},deadline);
+  const packageOk=readPackage&&c.packageCol&&header_(sh,c.packageCol)===c.packageHeader;
+  if(readPackage&&c.packageCol&&!packageOk)warnings.push('packageMapping');
+  const idx=recipientIndex_(sh,packageOk?c:{...c,packageCol:0},deadline);
   for(const row of idx.rows){selectedRows.push(row);track(row.email.trim().toLowerCase(),row.legacySent||!retryable_(row.status))}
   idx.packages.forEach(p=>packages.add(p));if(idx.packageOverflow)warnings.push('packageOverflow');
  }
@@ -158,7 +159,7 @@ function managerState(view,offset,filters){
  const filtered=filterRows_(selectedRows,f),total=filtered.length;checkReadTime_(deadline);
  offset=Math.max(0,Math.floor((Number(offset)||0)/f.size)*f.size);offset=Math.min(offset,Math.max(0,Math.floor((total-1)/f.size)*f.size));
  const items=filtered.slice(offset,offset+f.size);
- return {...base,total,offset,size:f.size,items,packages:[...packages].sort((a,b)=>a.localeCompare(b,'th')).slice(0,500),packageOverflow:packages.size>500||warnings.length>0,packageMapped:selected.some(c=>c.packageCol)};
+ return {...base,total,offset,size:f.size,items,packages:[...packages].sort((a,b)=>a.localeCompare(b,'th')).slice(0,500),packageOverflow:packages.size>500||warnings.includes('packageOverflow'),packageMappingWarning:warnings.includes('packageMapping'),packageMapped:selected.some(c=>c.packageCol)};
 }
 function managerDetail(req){
  admin_();const c=tab_(req?.id,req?.gid);if(!c)throw Error('Unknown tab.');
@@ -183,7 +184,7 @@ function managerSaveMessage(m){
 function managerSetMode(mode,testTo,gid){
  admin_();return locked_(()=>{const tabs=tabs_(),c=tabs.find(c=>c.gid===Number(gid));if(!c)throw Error('Select a configured tab.');if(!SEA.modes.includes(mode))throw Error('Invalid mode.');
   testTo=String(testTo||'').trim();if(mode==='TEST'&&!validEmail_(testTo))throw Error('Enter a test mailbox.');
-  if(mode!=='OFF'){if(c.legacyUpgrade)throw Error('Reconnect tab after upgrading.');optionalHeaders_(source_(c),c);compose_(message_(),{name:'Test User',email:'test@example.invalid'});if(!ScriptApp.getProjectTriggers().some(t=>t.getUniqueId()===c.uid))throw Error('Reconnect to restore trigger.');}
+  if(mode!=='OFF'){if(c.legacyUpgrade)throw Error('Reconnect tab after upgrading.');source_(c);compose_(message_(),{name:'Test User',email:'test@example.invalid'});if(!ScriptApp.getProjectTriggers().some(t=>t.getUniqueId()===c.uid))throw Error('Reconnect to restore trigger.');}
   saveTab_({...c,mode,testTo});return mode;
  });
 }
@@ -193,8 +194,17 @@ function managerApprove(s){
   const sh=source_(c);if(!Number.isInteger(s.row)||s.row<2||s.row>sh.getLastRow())throw Error('Row moved.');
   const current=snapshot_(sh,c,s.row);if(!sameSnapshot_(s,current)||current.checked||current.legacySent||!retryable_(current.status))throw Error('Row changed or already processed. Refresh.');
   if(!current.name.trim()||!validEmail_(current.email.trim()))throw Error('Invalid recipient.');
-  if(c.packageCol&&(header_(sh,c.packageCol)!==c.packageHeader||sh.getRange(s.row,c.packageCol).getDisplayValue()!==s.package))throw Error('Package changed. Refresh.');
-  sh.getRange(s.row,c.sendCol).setValue(true);SpreadsheetApp.flush();const outcome=sendApprovedRow_(sh,c,s.row,actor);const updated=snapshot_(sh,c,s.row);const row={...updated,id:c.id,gid:c.gid,sheet:c.sheet,mode:c.mode,noteMapped:!!c.noteCol,package:c.packageCol?sh.getRange(s.row,c.packageCol).getDisplayValue():'',invalid:!updated.name.trim()||!validEmail_(updated.email.trim())};row.category=rowCategory_(row);row.locked=row.legacySent||!retryable_(row.status)||row.checked||row.invalid;return {outcome,row};
+  sh.getRange(s.row,c.sendCol).setValue(true);SpreadsheetApp.flush();const outcome=sendApprovedRow_(sh,c,s.row,actor,{...current,checked:true});const updated=snapshot_(sh,c,s.row);const row={...updated,id:c.id,gid:c.gid,sheet:c.sheet,mode:c.mode,noteMapped:!!c.noteCol,package:c.packageCol&&header_(sh,c.packageCol)===c.packageHeader?sh.getRange(s.row,c.packageCol).getDisplayValue():'',invalid:!updated.name.trim()||!validEmail_(updated.email.trim())};row.category=rowCategory_(row);row.locked=row.legacySent||!retryable_(row.status)||row.checked||row.invalid;return {outcome,row};
+ });
+}
+// Explicit recovery only: never clear delivery evidence or send mail.
+function managerResetPendingCheckbox(s){
+ admin_();return locked_(()=>{
+  const c=s?tab_(s.id,s.gid):null;if(!c||c.mode!=='OFF')throw Error('Pause the tab before resetting a pending checkbox.');
+  const sh=source_(c);if(!Number.isInteger(s.row)||s.row<2||s.row>sh.getLastRow())throw Error('Invalid row.');
+  const current=snapshot_(sh,c,s.row);
+  if(!sameSnapshot_(s,current)||!current.checked||current.legacySent||!retryable_(current.status))throw Error('Row changed or delivery evidence exists. Review manually.');
+  sh.getRange(s.row,c.sendCol).setValue(false);SpreadsheetApp.flush();return true;
  });
 }
 function managerPauseAll(){admin_();return locked_(()=>{for(const c of tabs_())saveTab_({...c,mode:'OFF'});return true})}
