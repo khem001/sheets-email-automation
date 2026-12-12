@@ -24,9 +24,10 @@ function managerConnect(req){
  const actor=admin_();return locked_(()=>{
   if(!req||!['auto','manual'].includes(req.kind)||!req.headers)throw Error('Invalid setup request.');
   const p=props_(),id=sheetId_(req.url),sh=getSheet_(id,req.gid),gid=sh.getSheetId(),h=headers_(sh);
-  const n=Number(req.nameCol),e=Number(req.emailCol);
+  const n=Number(req.nameCol),e=Number(req.emailCol),pkg=Number(req.packageCol||0);
   const good=col=>Number.isInteger(col)&&col>0&&col<=h.length&&!!h[col-1];
   if(!good(n)||!good(e)||n===e||req.headers[n-1]!==h[n-1]||req.headers[e-1]!==h[e-1])throw Error('Source headers changed or invalid.');
+  if(pkg!==0&&(!good(pkg)||req.headers[pkg-1]!==h[pkg-1]))throw Error('Package header changed or invalid.');
   const recordKey='DISCORD_MAP:'+id+':'+gid,existingRaw=p.getProperty(recordKey),recorded=existingRaw?JSON.parse(existingRaw):null;
   const found=findPair_(h);let pair=recorded||found;
   if(recorded&&(!good(recorded.sendCol)||!good(recorded.statusCol)||h[recorded.sendCol-1]!==recorded.sendHeader||h[recorded.statusCol-1]!==recorded.statusHeader))throw Error('Previously linked columns moved. Review before reconnecting.');
@@ -40,6 +41,7 @@ function managerConnect(req){
   }
   const fresh=!pair;if(fresh)pair={sendCol:h.length+1,statusCol:h.length+2};
   if(new Set([n,e,pair.sendCol,pair.statusCol]).size!==4||[n,e].includes(pair.legacySentCol))throw Error('Columns overlap.');
+  if(pkg&&[n,e,pair.sendCol,pair.statusCol,pair.legacySentCol].includes(pkg))throw Error('Package column overlaps.');
   const old=config_(),approvers=[...new Set([actor,...String(p.getProperty('APPROVER_EMAILS')||'').split(',').map(x=>x.trim().toLowerCase()).filter(validEmail_)])];
   // Pause before touching spreadsheet or triggers; partial setup remains OFF.
   p.setProperty('MODE','OFF');if(old)p.setProperty(SEA.config,JSON.stringify({...old,mode:'OFF'}));
@@ -48,7 +50,7 @@ function managerConnect(req){
    if(!sh.getRange(1,pair.sendCol,Math.max(1,sh.getLastRow()),2).isBlank())throw Error('Destination no longer empty.');
    sh.getRange(1,pair.sendCol,1,2).setValues([[SEA.sendHeader,SEA.statusHeader]]).setBackground('#6941c6').setFontColor('#ffffff').setFontWeight('bold');
   }
-  const c={id,gid,sheet:sh.getName(),nameCol:n,emailCol:e,nameHeader:h[n-1],emailHeader:h[e-1],sendCol:pair.sendCol,statusCol:pair.statusCol,sendHeader:header_(sh,pair.sendCol),statusHeader:header_(sh,pair.statusCol),legacySentCol:pair.legacySentCol||0,approvers,mode:'OFF',testTo:old?.testTo||p.getProperty('TEST_EMAIL')||'',uid:''};
+  const c={id,gid,sheet:sh.getName(),nameCol:n,emailCol:e,nameHeader:h[n-1],emailHeader:h[e-1],packageCol:pkg,packageHeader:pkg?h[pkg-1]:'',sendCol:pair.sendCol,statusCol:pair.statusCol,sendHeader:header_(sh,pair.sendCol),statusHeader:header_(sh,pair.statusCol),legacySentCol:pair.legacySentCol||0,approvers,mode:'OFF',testTo:old?.testTo||p.getProperty('TEST_EMAIL')||'',uid:''};
   p.setProperty(recordKey,JSON.stringify({sendCol:c.sendCol,statusCol:c.statusCol,sendHeader:c.sendHeader,statusHeader:c.statusHeader,legacySentCol:c.legacySentCol}));
   if(sh.getMaxRows()<2)sh.insertRowsAfter(1,1);
   sh.getRange(2,c.sendCol,sh.getMaxRows()-1,1).setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().setAllowInvalid(false).build());
@@ -66,18 +68,60 @@ function managerConnect(req){
   return {created:fresh,legacy:!!c.legacySentCol,mode:c.mode,sendCol:c.sendCol,statusCol:c.statusCol};
  });
 }
-function managerState(view,offset){
+/** Filtered searches read only mapped columns, never entire spreadsheet ranges or send the full list to the browser. */
+function packageParts_(value){
+ return [...new Set(String(value||'').split(/[\n;]+/).map(v=>v.trim()).filter(Boolean))];
+}
+function rowCategory_(row){
+ if(row.legacySent||statusCode_(row.status)==='SENT')return 'sent';
+ if(!row.name.trim()||!validEmail_(row.email.trim())||row.checked||!['','TEST_SENT','DRY_RUN_OK','DISABLED'].includes(statusCode_(row.status)))return 'review';
+ return 'pending';
+}
+function queryOptions_(input){
+ const f=input||{};
+ return {q:String(f.q||'').trim().toLowerCase().slice(0,200),package:String(f.package||'').trim().slice(0,500),status:['sent','pending','review','duplicate','invalid'].includes(f.status)?f.status:'all',sort:['nameAsc','nameDesc','recent'].includes(f.sort)?f.sort:'row',size:Number(f.size)===50?50:25};
+}
+function recipientIndex_(sh,c){
+ const count=Math.max(0,sh.getLastRow()-1);
+ if(count>20000)throw Error('Recipient search limit: 20,000 rows per active tab. Split/archive older rows.');
+ const rows=[],freq=new Map(),packages=new Set(),summary={total:0,sent:0,pending:0,review:0,duplicate:0,invalid:0};
+ for(let start=0;start<count;start+=2000){
+  const n=Math.min(2000,count-start),read=col=>col?sh.getRange(start+2,col,n,1).getDisplayValues().flat():Array(n).fill('');
+  const names=read(c.nameCol),emails=read(c.emailCol),statuses=read(c.statusCol),pkg=read(c.packageCol),legacy=read(c.legacySentCol),boxes=sh.getRange(start+2,c.sendCol,n,1).getValues().flat();
+  for(let i=0;i<n;i++){
+   if(!names[i].trim()&&!emails[i].trim())continue;
+   const email=emails[i].trim().toLowerCase(),invalid=!validEmail_(email)||!names[i].trim();
+   const row={row:start+i+2,name:names[i],email:emails[i],package:pkg[i],status:statuses[i],checked:boxes[i]===true,legacySent:!!legacy[i],invalid};
+   row.locked=row.legacySent||!retryable_(row.status)||row.checked||row.invalid;
+   row.category=rowCategory_(row);
+   rows.push(row);if(validEmail_(email))freq.set(email,(freq.get(email)||0)+1);
+   for(const p of packageParts_(row.package))if(p.length<=500)packages.add(p);
+   summary.total++;summary[row.category]++;if(invalid)summary.invalid++;
+  }
+ }
+ for(const row of rows){row.duplicate=(freq.get(row.email.trim().toLowerCase())||0)>1;if(row.duplicate)summary.duplicate++;}
+ const allPackages=[...packages].sort((a,b)=>a.localeCompare(b,'th'));
+ return {rows,summary,packages:allPackages.slice(0,500),packageOverflow:allPackages.length>500};
+}
+function filterRows_(rows,f){
+ const filtered=rows.filter(r=>(!f.q||(r.name+' '+r.email).toLowerCase().includes(f.q))&&(!f.package||packageParts_(r.package).includes(f.package))&&(f.status==='all'||(f.status==='duplicate'?r.duplicate:f.status==='invalid'?r.invalid:r.category===f.status)));
+ if(f.sort==='nameAsc'||f.sort==='nameDesc')filtered.sort((a,b)=>(f.sort==='nameAsc'?1:-1)*a.name.localeCompare(b.name,'th')||a.row-b.row);
+ if(f.sort==='recent'){const time=r=>statusCode_(r.status)==='SENT'?(r.status.match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/)||[''])[0]:'';filtered.sort((a,b)=>time(b).localeCompare(time(a))||a.row-b.row)}
+ return filtered;
+}
+function managerState(view,offset,filters){
  admin_();const c=config_();if(view==='editor')return {message:JSON.parse(props_().getProperty(SEA.mail)||'{}')};
  if(view==='settings')return {mode:c?.mode||'OFF',testTo:c?.testTo||'',connected:!!c};
- if(view==='sheets')return {connection:c?{sheet:c.sheet,id:c.id,sendCol:c.sendCol,statusCol:c.statusCol}:null};
+ if(view==='sheets')return {connection:c?{sheet:c.sheet,id:c.id,gid:c.gid,nameCol:c.nameCol,emailCol:c.emailCol,packageCol:c.packageCol||0,sendCol:c.sendCol,statusCol:c.statusCol}:null};
  if(!c)return {connected:false};
- const sh=source_(c),total=Math.max(0,sh.getLastRow()-1);
- if(view==='dashboard')return {connected:true,mode:c.mode,quota:MailApp.getRemainingDailyQuota(),total,sheet:sh.getName()};
- if(view!=='recipients')throw Error('Unknown view.');
- offset=Math.max(0,Math.floor(Number(offset)||0));const count=Math.max(0,Math.min(25,total-offset));
- const read=col=>count?sh.getRange(offset+2,col,count,1).getDisplayValues().flat():[];
- const names=read(c.nameCol),emails=read(c.emailCol),status=read(c.statusCol),boxes=count?sh.getRange(offset+2,c.sendCol,count,1).getValues().flat():[],legacy=c.legacySentCol?read(c.legacySentCol):[];
- return {connected:true,id:c.id,gid:c.gid,mode:c.mode,total,offset,items:names.map((name,i)=>({row:offset+i+2,name,email:emails[i],status:status[i],checked:boxes[i]===true,legacySent:!!legacy[i],locked:!!legacy[i]||!retryable_(status[i])||boxes[i]===true}))};
+ const sh=source_(c);
+ if(c.packageCol&&header_(sh,c.packageCol)!==c.packageHeader)throw Error('Package header changed. Reconnect.');
+ if(view!=='dashboard'&&view!=='recipients')throw Error('Unknown view.');
+ const index=recipientIndex_(sh,c);
+ if(view==='dashboard')return {connected:true,mode:c.mode,quota:MailApp.getRemainingDailyQuota(),total:index.summary.total,sheet:sh.getName(),summary:index.summary};
+ const f=queryOptions_(filters),filtered=filterRows_(index.rows,f),total=filtered.length;
+ offset=Math.max(0,Math.floor(Number(offset)||0));offset=Math.min(offset,Math.max(0,Math.floor((total-1)/f.size)*f.size));
+ return {connected:true,id:c.id,gid:c.gid,mode:c.mode,total,offset,size:f.size,items:filtered.slice(offset,offset+f.size),packages:index.packages,packageOverflow:index.packageOverflow,packageMapped:!!c.packageCol};
 }
 function managerSaveMessage(m){
  admin_();return locked_(()=>{
@@ -101,7 +145,8 @@ function managerApprove(s){
   const sh=source_(c);if(!Number.isInteger(s.row)||s.row<2||s.row>sh.getLastRow())throw Error('Row moved.');
   const current=snapshot_(sh,c,s.row);if(!sameSnapshot_(s,current)||current.checked||current.legacySent||!retryable_(current.status))throw Error('Row changed or already processed. Refresh.');
   if(!current.name.trim()||!validEmail_(current.email.trim()))throw Error('Invalid recipient.');
-  sh.getRange(s.row,c.sendCol).setValue(true);SpreadsheetApp.flush();return sendApprovedRow_(sh,c,s.row,actor);
+  if(c.packageCol&&(header_(sh,c.packageCol)!==c.packageHeader||sh.getRange(s.row,c.packageCol).getDisplayValue()!==s.package))throw Error('Package changed. Refresh.');
+  sh.getRange(s.row,c.sendCol).setValue(true);SpreadsheetApp.flush();const outcome=sendApprovedRow_(sh,c,s.row,actor);const updated=snapshot_(sh,c,s.row);const row={...updated,package:c.packageCol?sh.getRange(s.row,c.packageCol).getDisplayValue():'',invalid:!updated.name.trim()||!validEmail_(updated.email.trim())};row.category=rowCategory_(row);row.locked=row.legacySent||!retryable_(row.status)||row.checked||row.invalid;return {outcome,row};
  });
 }
 function managerDisconnect(){
