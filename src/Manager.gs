@@ -1,5 +1,5 @@
 /** Private Discord email console. All public endpoints authenticate the installer. */
-function doGet(){admin_();return HtmlService.createHtmlOutputFromFile('Manager').setTitle('Discord Email Manager')}
+function doGet(){admin_();return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Discord Email Manager')}
 function sheetId_(url){const m=String(url).trim().match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)(?:\/|$)/);if(!m)throw Error('Use a Google Sheets link.');return m[1]}
 function getSheet_(id,gid){const ss=SpreadsheetApp.openById(id),sh=ss.getSheets().find(s=>s.getSheetId()===Number(gid));if(!sh)throw Error('Sheet not found.');return sh}
 function headers_(sh){return sh.getLastColumn()?sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(x=>x.trim()):[]}
@@ -29,7 +29,7 @@ function managerConnect(req){
   const good=col=>Number.isInteger(col)&&col>0&&col<=h.length&&!!h[col-1];
   if(!good(n)||!good(e)||n===e||req.headers[n-1]!==h[n-1]||req.headers[e-1]!==h[e-1])throw Error('Source headers changed or invalid.');
   if(pkg!==0&&(!good(pkg)||req.headers[pkg-1]!==h[pkg-1]))throw Error('Package header changed or invalid.');
-  const extras={};for(const k of ['note','nickname','phone','purchase']){const col=Number(req[k+'Col']||0);if(col&&(!good(col)||req.headers[col-1]!==h[col-1]))throw Error('Invalid optional column: '+k);extras[k+'Col']=col;extras[k+'Header']=col?h[col-1]:'';}
+  const extras={};for(const k of ['note','nickname','phone','purchase','followup']){const col=Number(req[k+'Col']||0);if(col&&(!good(col)||req.headers[col-1]!==h[col-1]))throw Error('Invalid optional column: '+k);extras[k+'Col']=col;extras[k+'Header']=col?h[col-1]:'';}
   const recordKey='DISCORD_MAP:'+id+':'+gid,existingRaw=p.getProperty(recordKey),recorded=existingRaw?JSON.parse(existingRaw):null;
   const found=findPair_(h);let pair=recorded||found;
   if(recorded&&(!good(recorded.sendCol)||!good(recorded.statusCol)||h[recorded.sendCol-1]!==recorded.sendHeader||h[recorded.statusCol-1]!==recorded.statusHeader))throw Error('Previously linked columns moved. Review before reconnecting.');
@@ -44,7 +44,7 @@ function managerConnect(req){
   const fresh=!pair;if(fresh)pair={sendCol:h.length+1,statusCol:h.length+2};
   if(new Set([n,e,pair.sendCol,pair.statusCol]).size!==4||[n,e].includes(pair.legacySentCol))throw Error('Columns overlap.');
   if(pkg&&[n,e,pair.sendCol,pair.statusCol,pair.legacySentCol].includes(pkg))throw Error('Package column overlaps.');
-  const used=[n,e,pkg,pair.sendCol,pair.statusCol,pair.legacySentCol,...['note','nickname','phone','purchase'].map(k=>extras[k+'Col'])].filter(Boolean);if(new Set(used).size!==used.length)throw Error('Mapped columns overlap.');
+  const used=[n,e,pkg,pair.sendCol,pair.statusCol,pair.legacySentCol,...['note','nickname','phone','purchase','followup'].map(k=>extras[k+'Col'])].filter(Boolean);if(new Set(used).size!==used.length)throw Error('Mapped columns overlap.');
   const old=tab_(id,gid),approvers=[...new Set([actor,...String(p.getProperty('APPROVER_EMAILS')||'').split(',').map(x=>x.trim().toLowerCase()).filter(validEmail_)])];
   // Pause before touching spreadsheet or triggers; partial setup remains OFF.
   p.setProperty('MODE','OFF');if(old)saveTab_({...old,mode:'OFF'});
@@ -114,7 +114,7 @@ function filterRows_(rows,f){
  if(f.sort==='recent'){const time=r=>statusCode_(r.status)==='SENT'?(r.status.match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/)||[''])[0]:'';filtered.sort((a,b)=>time(b).localeCompare(time(a))||a.row-b.row)}
  return filtered;
 }
-function publicTab_(c){return {id:c.id,gid:c.gid,sheet:c.sheet,mode:c.mode,testTo:c.testTo||'',nameCol:c.nameCol,emailCol:c.emailCol,packageCol:c.packageCol||0,noteCol:c.noteCol||0,nicknameCol:c.nicknameCol||0,phoneCol:c.phoneCol||0,purchaseCol:c.purchaseCol||0,sendCol:c.sendCol,statusCol:c.statusCol,legacyUpgrade:!!c.legacyUpgrade}}
+function publicTab_(c){return {id:c.id,gid:c.gid,sheet:c.sheet,mode:c.mode,testTo:c.testTo||'',nameCol:c.nameCol,emailCol:c.emailCol,packageCol:c.packageCol||0,noteCol:c.noteCol||0,followupCol:c.followupCol||0,followupHeader:c.followupHeader||'',nicknameCol:c.nicknameCol||0,phoneCol:c.phoneCol||0,purchaseCol:c.purchaseCol||0,sendCol:c.sendCol,statusCol:c.statusCol,legacyUpgrade:!!c.legacyUpgrade}}
 function managerState(view,offset,filters){
  admin_();const tabs=tabs_(),publicTabs=tabs.map(publicTab_);
  if(view==='editor')return {message:JSON.parse(props_().getProperty(SEA.mail)||'{}')};
@@ -157,7 +157,45 @@ function managerState(view,offset,filters){
  if(view==='dashboard')return {...base,quota:MailApp.getRemainingDailyQuota(),total:summary.total};
  const filtered=filterRows_(selectedRows,f),total=filtered.length;checkReadTime_(deadline);
  offset=Math.max(0,Math.floor((Number(offset)||0)/f.size)*f.size);offset=Math.min(offset,Math.max(0,Math.floor((total-1)/f.size)*f.size));
- return {...base,total,offset,size:f.size,items:filtered.slice(offset,offset+f.size),packages:[...packages].sort((a,b)=>a.localeCompare(b,'th')).slice(0,500),packageOverflow:packages.size>500||warnings.length>0,packageMapped:selected.some(c=>c.packageCol)};
+ const items=filtered.slice(offset,offset+f.size);loadFollowupPage_(items,selected,ss,deadline);
+ return {...base,total,offset,size:f.size,items,followupMapped:selected.some(c=>c.followupCol),packages:[...packages].sort((a,b)=>a.localeCompare(b,'th')).slice(0,500),packageOverflow:packages.size>500||warnings.length>0,packageMapped:selected.some(c=>c.packageCol)};
+}
+// Only fetch editable follow-up cells for the returned page, grouped into
+// contiguous runs. No note scans for dashboard, search or duplicate checks.
+function loadFollowupPage_(items,tabs,ss,deadline){
+ for(const c of tabs){
+  if(!c.followupCol)continue;
+  const page=items.filter(r=>r.gid===c.gid&&r.id===c.id).sort((a,b)=>a.row-b.row);
+  if(!page.length)continue;
+  checkReadTime_(deadline);const sh=source_(c,ss);
+  if(header_(sh,c.followupCol)!==c.followupHeader)throw Error('Follow-up column changed. Reconnect tab.');
+  for(let i=0;i<page.length;){
+   checkReadTime_(deadline);let end=i+1;while(end<page.length&&page[end].row===page[end-1].row+1)end++;
+   const range=sh.getRange(page[i].row,c.followupCol,end-i,1),values=range.getValues(),formulas=range.getFormulas();
+   for(let j=i;j<end;j++){const v=values[j-i][0],formula=formulas[j-i][0];page[j].followup=String(v??'');page[j].followupEditable=!formula&&typeof v==='string';page[j].followupMapped=true;}
+   i=end;
+  }
+ }
+ checkReadTime_(deadline);
+}
+function managerSaveFollowup(req){
+ admin_();return locked_(()=>{
+  if(!req||typeof req.value!=='string'||typeof req.previous!=='string'||req.value.length>50000)throw Error('Invalid follow-up text.');
+  const c=tab_(req.id,req.gid);if(!c||!c.followupCol)throw Error('Map a follow-up column first.');
+  const sh=source_(c);if(header_(sh,c.followupCol)!==c.followupHeader)throw Error('Follow-up column changed. Reconnect tab.');
+  if([c.nameCol,c.emailCol,c.packageCol,c.sendCol,c.statusCol,c.legacySentCol,c.noteCol,c.nicknameCol,c.phoneCol,c.purchaseCol].includes(c.followupCol))throw Error('Column overlap.');
+  if(!Number.isInteger(req.row)||req.row<2||req.row>sh.getLastRow())throw Error('Invalid row.');
+  const sameIdentity=()=>sh.getRange(req.row,c.nameCol).getDisplayValue()===req.name&&sh.getRange(req.row,c.emailCol).getDisplayValue()===req.email;
+  if(!sameIdentity())throw Error('Row changed. Refresh before editing.');
+  const cell=sh.getRange(req.row,c.followupCol);
+  if(!cell.canEdit()||cell.isPartOfMerge()||cell.getFormula()||cell.getDataValidation()||typeof cell.getValue()!=='string')throw Error('Follow-up cell is not a writable plain-text cell.');
+  if(cell.getValue()!==req.previous||!sameIdentity())throw Error('Follow-up or row changed. Refresh before editing.');
+  // RichTextValue writes literal text, never a formula, including leading "=".
+  // Keep cell formatting, validation and notes; only replace the text content.
+  if(req.value==='')cell.clearContent();else cell.setRichTextValue(SpreadsheetApp.newRichTextValue().setText(req.value).build());
+  SpreadsheetApp.flush();
+  return {value:String(cell.getValue()),id:c.id,gid:c.gid,row:req.row};
+ });
 }
 function managerDetail(req){
  admin_();const c=tab_(req?.id,req?.gid);if(!c)throw Error('Unknown tab.');
