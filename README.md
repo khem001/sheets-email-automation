@@ -1,3 +1,13 @@
+# V4.1 — manual sending & optimization
+
+Both entry points stay available: one explicit single-cell checkbox edit from Sheets or one confirmed web recipient checkbox. Both call the same sendApprovedRow_ engine under the project ScriptLock; one installed edit trigger per registered workbook. No new trigger, polling, background sender, delivery database, or customer-status eligibility rule. Package and other optional fields are informational. A changed package header disables that optional read until re-mapped rather than blocking mail; a changed required name/email/system header still fails closed.
+
+Stale checked rows with retryable/empty delivery status can be explicitly reset using the web button while their tab is OFF. The reset never sends mail, never clears status or legacy evidence, and requires a matching snapshot. No automatic recovery scan. Then enable the desired mode and explicitly select the row again. SENT, SENDING, REVIEW_REQUIRED and unknown nonempty statuses remain protected. Cross-tab dedup still checks all registered tabs before LIVE. Web submission verifies current recipient snapshot before and after checkbox update; package edits do not invalidate approval. A mismatch during validation stops the send without writing an error to a potentially moved row. ScriptLock cannot lock manual human edits or other Apps Script projects. Do not sort/move/edit recipient identity or status during a send, and do not operate multiple deployments/installations. A delayed Sheets event has no trusted event timestamp or immutable row identity; avoid toggling modes or rechecking a pending row while earlier edits are outstanding. Do not retry an uncertain send without reconciling the sender mailbox.
+
+Upgrade the same private Apps Script deployment with all tabs OFF; test DRY_RUN and TEST on disposable rows from both interfaces before enabling LIVE. Existing private HTML template schema and hash pinning remain unchanged. This revision does not publish or configure the real company template, touch live Sheets, or send real mail.
+
+---
+
 # Private HTML template integration (V4 candidate)
 
 This branch extends the V3.7 production source; it is NOT a recovery of the V3.9 offline UI. Do not deploy until a disposable spreadsheet and authorized mailbox pass QA. No real mail was sent during development.
