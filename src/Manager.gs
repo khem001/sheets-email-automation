@@ -117,7 +117,7 @@ function filterRows_(rows,f){
 function publicTab_(c){return {id:c.id,gid:c.gid,sheet:c.sheet,mode:c.mode,testTo:c.testTo||'',nameCol:c.nameCol,emailCol:c.emailCol,packageCol:c.packageCol||0,noteCol:c.noteCol||0,nicknameCol:c.nicknameCol||0,phoneCol:c.phoneCol||0,purchaseCol:c.purchaseCol||0,sendCol:c.sendCol,statusCol:c.statusCol,legacyUpgrade:!!c.legacyUpgrade}}
 function managerState(view,offset,filters){
  admin_();const tabs=tabs_(),publicTabs=tabs.map(publicTab_);
- if(view==='editor')return {message:JSON.parse(props_().getProperty(SEA.mail)||'{}')};
+ if(view==='editor')return managerEditorState_();
  if(view==='settings'||view==='sheets')return {connected:!!tabs.length,tabs:publicTabs,connection:publicTabs[0]||null,mode:'OFF',testTo:''};
  if(!tabs.length)return {connected:false,tabs:[]};
  if(!['dashboard','recipients'].includes(view))throw Error('Unknown view.');
@@ -173,6 +173,7 @@ function managerDetail(req){
 function managerSaveMessage(m){
  admin_();return locked_(()=>{
   if(tabs_().some(c=>c.mode!=='OFF'))throw Error('Set OFF before editing.');
+  if(privateMailConfig_())throw Error('Switch to the plain template explicitly before editing it.');
   const clean={subject:String(m.subject||'').trim(),body:String(m.body||''),signature:String(m.signature||'')};
   compose_(clean,{name:'Test User',email:'test@example.invalid'});const json=JSON.stringify(clean);
   if(Utilities.newBlob(json).getBytes().length>7500)throw Error('Message too long for private settings.');
