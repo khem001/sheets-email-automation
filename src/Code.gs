@@ -31,31 +31,37 @@ function optionalHeaders_(sh,c){
   if(c[key+'Col']&&header_(sh,c[key+'Col'])!==c[key+'Header'])throw Error('Mapped column changed: '+key+'. Reconnect tab.');
  }
 }
+function readDeadline_(){return Date.now()+240000}
+function checkReadTime_(deadline){if(Date.now()>=deadline)throw Error('Read time budget reached. Select a smaller tab or try again. No partial results used.')}
+function exactEmailPattern_(email){return '^\\s*'+String(email).trim().replace(/[.*+?^{}$()|[\]\\]/g,'\\$&')+'\\s*$'}
 function duplicateDelivery_(c,row,email){
- // Under the same ScriptLock as the send. Includes paused tabs; never trust UI flags.
- const normalized=email.trim().toLowerCase();let scanned=0;
+ // Live authority: exact email lookup in every registered tab, including OFF.
+ // Do not use cached UI flags or read entire email/status columns into memory.
+ const normalized=email.trim().toLowerCase(),deadline=readDeadline_(),ss=SpreadsheetApp.openById(c.id);
  for(const other of tabs_()){
-  const sh=source_(other),n=Math.max(0,sh.getLastRow()-1);
-  scanned+=n;if(n>20000||scanned>40000)throw Error('Duplicate check row limit exceeded.');
-  for(let start=0;start<n;start+=2000){
-   const count=Math.min(2000,n-start),read=col=>sh.getRange(start+2,col,count,1).getDisplayValues().flat();
-   const emails=read(other.emailCol);
-   const matches=[];for(let i=0;i<count;i++)if(emails[i].trim().toLowerCase()===normalized&&!(other.id===c.id&&other.gid===c.gid&&start+i+2===row))matches.push(i);
-   if(!matches.length)continue;
-   const statuses=read(other.statusCol),legacy=other.legacySentCol?read(other.legacySentCol):[];
-   if(matches.some(i=>legacy[i]||!retryable_(statuses[i])))return true;
+  checkReadTime_(deadline);
+  const sh=source_(other,ss),n=Math.max(0,sh.getLastRow()-1);
+  if(!n)continue;
+  const matches=sh.getRange(2,other.emailCol,n,1).createTextFinder(exactEmailPattern_(email)).useRegularExpression(true).matchCase(false).matchEntireCell(true).matchFormulaText(false).findAll();
+  checkReadTime_(deadline);
+  for(const hit of matches){
+   checkReadTime_(deadline);
+   const r=hit.getRow();if(other.id===c.id&&other.gid===c.gid&&r===row)continue;
+   if(hit.getDisplayValue().trim().toLowerCase()!==normalized)continue;
+   const legacy=other.legacySentCol&&sh.getRange(r,other.legacySentCol).getValue()!=='';
+   if(legacy||!retryable_(sh.getRange(r,other.statusCol).getDisplayValue()))return true;
   }
  }
- return false;
+ checkReadTime_(deadline);return false;
 }
 function locked_(fn){const l=LockService.getScriptLock();l.waitLock(30000);try{return fn()}finally{l.releaseLock()}}
 function validEmail_(s){return typeof s==='string'&&s.length<=254&&/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(s)}
 function stamp_(){return Utilities.formatDate(new Date(),'Asia/Bangkok','yyyy-MM-dd HH:mm:ss')}
 function render_(s,v){return String(s).replace(/\{\{\s*(\w+)\s*\}\}/g,(_,k)=>{if(!Object.prototype.hasOwnProperty.call(v,k))throw Error('Unknown field: '+k);return v[k]})}
 function header_(sh,col){return sh.getRange(1,col).getDisplayValue().trim()}
-function source_(c){
+function source_(c,workbook){
  if(!c)throw Error('Connect a spreadsheet first.');
- const ss=SpreadsheetApp.openById(c.id),sh=ss.getSheets().find(s=>s.getSheetId()===c.gid);
+ const ss=workbook&&workbook.getId()===c.id?workbook:SpreadsheetApp.openById(c.id),sh=ss.getSheets().find(s=>s.getSheetId()===c.gid);
  if(!sh||![['nameCol','nameHeader'],['emailCol','emailHeader'],['sendCol','sendHeader'],['statusCol','statusHeader']].every(([k,h])=>header_(sh,c[k])===c[h]))throw Error('Sheet headers changed. Turn OFF and reconnect.');
  if(c.legacySentCol&&header_(sh,c.legacySentCol)!=='Sent At')throw Error('Legacy Sent At header changed.');
  return sh;
