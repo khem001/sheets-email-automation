@@ -24,7 +24,7 @@ function managerConnect(req){
  const actor=admin_();return locked_(()=>{
   if(!req||!['auto','manual'].includes(req.kind)||!req.headers)throw Error('Invalid setup request.');
   const p=props_(),id=sheetId_(req.url),sh=getSheet_(id,req.gid),gid=sh.getSheetId(),h=headers_(sh);
-  const registered=tabs_();if(registered.some(c=>c.id!==id))throw Error('Use the registered workbook. Multiple workbooks are not supported.');if(!registered.some(c=>c.gid===gid)&&registered.length>=12)throw Error('Maximum 12 configured tabs.');
+  const registered=tabs_();if(registered.some(c=>c.id!==id))throw Error('Use the registered workbook. Multiple workbooks are not supported.');
   const n=Number(req.nameCol),e=Number(req.emailCol),pkg=Number(req.packageCol||0);
   const good=col=>Number.isInteger(col)&&col>0&&col<=h.length&&!!h[col-1];
   if(!good(n)||!good(e)||n===e||req.headers[n-1]!==h[n-1]||req.headers[e-1]!==h[e-1])throw Error('Source headers changed or invalid.');
@@ -85,11 +85,12 @@ function queryOptions_(input){
  const f=input||{};
  return {q:String(f.q||'').trim().toLowerCase().slice(0,200),package:String(f.package||'').trim().slice(0,500),status:['sent','pending','review','duplicate','invalid'].includes(f.status)?f.status:'all',sort:['nameAsc','nameDesc','recent'].includes(f.sort)?f.sort:'row',size:[25,50,100,200].includes(Number(f.size))?Number(f.size):100};
 }
-function recipientIndex_(sh,c){
+function recipientIndex_(sh,c,deadline){
+ deadline=deadline||readDeadline_();
  const count=Math.max(0,sh.getLastRow()-1);
- if(count>20000)throw Error('Recipient search limit: 20,000 rows per active tab. Split/archive older rows.');
  const rows=[],freq=new Map(),packages=new Set(),summary={total:0,sent:0,pending:0,review:0,duplicate:0,invalid:0};
  for(let start=0;start<count;start+=2000){
+  checkReadTime_(deadline);
   const n=Math.min(2000,count-start),read=col=>col?sh.getRange(start+2,col,n,1).getDisplayValues().flat():Array(n).fill('');
   const names=read(c.nameCol),emails=read(c.emailCol),statuses=read(c.statusCol),pkg=read(c.packageCol),legacy=read(c.legacySentCol),boxes=sh.getRange(start+2,c.sendCol,n,1).getValues().flat();
   for(let i=0;i<n;i++){
@@ -122,23 +123,40 @@ function managerState(view,offset,filters){
  if(!['dashboard','recipients'].includes(view))throw Error('Unknown view.');
  const target=String(filters?.tab??'all'),selected=target==='all'?tabs:tabs.filter(c=>String(c.gid)===target);
  if(!selected.length)throw Error('Tab selection changed. Choose a configured tab.');
- const allRows=[],selectedRows=[],packages=new Set(),freq=new Map(),delivered=new Set(),warnings=[];
- let totalScanned=0;
- for(const c of tabs){
-  const sh=source_(c);totalScanned+=Math.max(0,sh.getLastRow()-1);if(totalScanned>40000)throw Error('Total configured rows exceed 40,000. Reduce/archive source rows.');
-  const include=selected.includes(c),readPackage=include&&view==='recipients';
-  if(readPackage)optionalHeaders_(sh,c);
-  const idx=recipientIndex_(sh,readPackage?c:{...c,packageCol:0});
-  allRows.push(...idx.rows);
-  if(include){selectedRows.push(...idx.rows);idx.packages.forEach(p=>packages.add(p));if(idx.packageOverflow)warnings.push('packageOverflow')}
+ const selectedRows=[],packages=new Set(),freq=new Map(),delivered=new Set(),warnings=[];
+ const deadline=readDeadline_(),ss=SpreadsheetApp.openById(tabs[0].id),f=queryOptions_(filters);
+ // Ordinary selected-tab views do not load any other tab's customer rows.
+ // Explicit cross-tab duplicate/review filters read only email/status evidence
+ // from other tabs. An all-tab view necessarily reads all selected tabs.
+ const crossTab=target==='all'||['duplicate','review'].includes(f.status);
+ const track=(key,terminal)=>{if(!validEmail_(key))return;freq.set(key,(freq.get(key)||0)+1);if(terminal)delivered.add(key)};
+ for(const c of selected){
+  checkReadTime_(deadline);const sh=source_(c,ss),readPackage=view==='recipients';
+  if(readPackage&&c.packageCol&&header_(sh,c.packageCol)!==c.packageHeader)throw Error('Package header changed. Reconnect.');
+  const idx=recipientIndex_(sh,readPackage?c:{...c,packageCol:0},deadline);
+  for(const row of idx.rows){selectedRows.push(row);track(row.email.trim().toLowerCase(),row.legacySent||!retryable_(row.status))}
+  idx.packages.forEach(p=>packages.add(p));if(idx.packageOverflow)warnings.push('packageOverflow');
  }
- for(const row of allRows){const key=row.email.trim().toLowerCase();if(!validEmail_(key))continue;freq.set(key,(freq.get(key)||0)+1);if(row.legacySent||!retryable_(row.status))delivered.add(key)}
+ if(crossTab&&target!=='all'){
+  const wanted=new Set(selectedRows.map(r=>r.email.trim().toLowerCase()).filter(validEmail_));
+  for(const c of tabs.filter(t=>!selected.includes(t))){
+   checkReadTime_(deadline);const sh=source_(c,ss),count=Math.max(0,sh.getLastRow()-1);
+   for(let start=0;start<count;start+=2000){
+    checkReadTime_(deadline);const n=Math.min(2000,count-start),read=col=>sh.getRange(start+2,col,n,1).getDisplayValues().flat();
+    const emails=read(c.emailCol),keys=emails.map(e=>e.trim().toLowerCase());
+    if(!keys.some(k=>wanted.has(k)))continue;
+    const statuses=read(c.statusCol),legacy=c.legacySentCol?read(c.legacySentCol):[];
+    for(let i=0;i<n;i++)if(wanted.has(keys[i]))track(keys[i],!!legacy[i]||!retryable_(statuses[i]));
+   }
+  }
+ }
  const summary={total:0,sent:0,pending:0,review:0,duplicate:0,invalid:0};
  for(const row of selectedRows){const key=row.email.trim().toLowerCase();row.duplicate=(freq.get(key)||0)>1;row.duplicateDelivery=row.duplicate&&delivered.has(key)&&!row.legacySent&&retryable_(row.status);if(row.duplicateDelivery){row.locked=true;row.category='review'}summary.total++;summary[row.category]++;if(row.duplicate)summary.duplicate++;if(row.invalid)summary.invalid++}
- const base={connected:true,tabs:publicTabs,mode:selected.length===1?selected[0].mode:'MULTI',sheet:selected.map(c=>c.sheet).join(', '),summary};
+ checkReadTime_(deadline);
+ const base={connected:true,tabs:publicTabs,mode:selected.length===1?selected[0].mode:'MULTI',sheet:selected.map(c=>c.sheet).join(', '),summary,duplicateScope:crossTab?'all':'selected'};
  if(view==='dashboard')return {...base,quota:MailApp.getRemainingDailyQuota(),total:summary.total};
- const f=queryOptions_(filters),filtered=filterRows_(selectedRows,f),total=filtered.length;
- offset=Math.max(0,Math.floor(Number(offset)||0));offset=Math.min(offset,Math.max(0,Math.floor((total-1)/f.size)*f.size));
+ const filtered=filterRows_(selectedRows,f),total=filtered.length;checkReadTime_(deadline);
+ offset=Math.max(0,Math.floor((Number(offset)||0)/f.size)*f.size);offset=Math.min(offset,Math.max(0,Math.floor((total-1)/f.size)*f.size));
  return {...base,total,offset,size:f.size,items:filtered.slice(offset,offset+f.size),packages:[...packages].sort((a,b)=>a.localeCompare(b,'th')).slice(0,500),packageOverflow:packages.size>500||warnings.length>0,packageMapped:selected.some(c=>c.packageCol)};
 }
 function managerDetail(req){
