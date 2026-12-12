@@ -33,7 +33,6 @@ function optionalHeaders_(sh,c){
 }
 function readDeadline_(){return Date.now()+240000}
 function checkReadTime_(deadline){if(Date.now()>=deadline)throw Error('Read time budget reached. Select a smaller tab or try again. No partial results used.')}
-function exactEmailPattern_(email){return '^\\s*'+String(email).trim().replace(/[.*+?^{}$()|[\]\\]/g,'\\$&')+'\\s*$'}
 function duplicateDelivery_(c,row,email){
  // Live authority: exact email lookup in every registered tab, including OFF.
  // Do not use cached UI flags or read entire email/status columns into memory.
@@ -42,7 +41,7 @@ function duplicateDelivery_(c,row,email){
   checkReadTime_(deadline);
   const sh=source_(other,ss),n=Math.max(0,sh.getLastRow()-1);
   if(!n)continue;
-  const matches=sh.getRange(2,other.emailCol,n,1).createTextFinder(exactEmailPattern_(email)).useRegularExpression(true).matchCase(false).matchEntireCell(true).matchFormulaText(false).findAll();
+  const matches=sh.getRange(2,other.emailCol,n,1).createTextFinder(email.trim()).useRegularExpression(false).matchCase(false).matchEntireCell(false).matchFormulaText(false).findAll();
   checkReadTime_(deadline);
   for(const hit of matches){
    checkReadTime_(deadline);
