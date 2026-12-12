@@ -1,147 +1,16 @@
-# V4.5 — Simplified private deployment and isolated page test
+# SBR Email Manager V4.6 — isolated diagnosis only
 
-This version removes the redundant WEB_ADMIN_EMAIL and ActiveUser identity checks. The manifest explicitly configures MYSELF / USER_DEPLOYING. The web app MUST be deployed as Me and Only myself; never deploy to domain, anyone or anonymous. Archive any obsolete broadly accessible deployments. The backend uses the effective Google account for approval attribution and fails if it is unavailable; sheet trigger actor verification and per-tab approver lists remain. The normal doGet has no identity check or spreadsheet/file reads. Append ?health=1 to the private /dev URL to test a minimal HTML response without loading the app. It exposes no customer information and sends nothing. If both normal and health pages fail, inspect project/deployment authorization or Google HTML delivery; source changes cannot prove a fix. Existing tabs pause on upgrade again. No Drive scope, no new trigger, no automatic send. Preserve the same Script ID, mappings and history.
+This branch is not a production release. Production is preserved at feature/private-html-mail-v4 (V4.5, e5a39890bbbf5e050e7ed08166ed67e8c8975d2a). Do not deploy this branch as a new production version. On the same Apps Script project first run managerPauseAll in the previous full code and make sure no other deployment/installation can send. Keep Me / Only myself. A push changes HEAD, so installed triggers in this project may run the new no-op handler. No customer data is read or written, no mail is sent, no trigger is created/deleted, and no script properties are changed by diagnostic code. Existing production deployments should stay paused.
 
-Run the existing tests plus node tests/private-web-v45.cjs. Check actual private deployment settings before opening or enabling any tab. No real Workspace deployment or mail delivery is performed by this source update.
+Baseline contains only a static HtmlService response and an inert existing-trigger handler; manifest has no explicit OAuth scopes. Google derives scopes from source. Test the private /dev URL and inspect the execution log. If baseline fails, do not add more services: the current production application code is no longer present in HEAD. Investigate project authorization / Google delivery, compare with the working minimal test project.
 
----
-
-# V4.4 — Local portable email template, no Drive access
-
-Upgrade the same private Apps Script project, not a new installation. All existing tabs without the V4.4 configuration marker are treated OFF; reconnect or explicitly enable only after verifying settings and template. No automatic send, polling, new trigger or new spreadsheet. Existing delivery evidence is retained. The duplicate filename is fixed: ManagerBackend.gs and Manager.html. The editor's doGet returns Manager.html; it is not a diagnostic stub.
-
-Manifest removes drive.readonly. Admin identity guard stays in place. Keep WEB_ADMIN_EMAIL set to the authorized Workspace account; execute as Me, Only myself. Test /dev first, then update the existing deployment to a new version. Removal of the Drive scope is a troubleshooting step, not proof that the Workspace URL issue is fixed.
-
-In Email Editor, choose a portable UTF-8 JSON file from your device, import and inspect the preview before enabling sending. No Drive ID lookup. Never commit actual company content or credentials. Format:
-```json
-{"version":1,"subject":"Discord invitation","body":"Hello customer","htmlBody":"<p>Hello customer</p>","assets":[]}
+If baseline works, use one stage at a time:
+```bash
+node diagnostics/select-stage.cjs identity
+clasp push
 ```
-Each optional asset: kind attachment or inline, name, mimeType, dataBase64 (actual original bytes as base64); inline also requires cid and corresponding cid: reference in HTML. Optional sha256 is verified. Old Drive-ID JSON must be converted locally by embedding original bytes; it will not silently send. Max 120 KiB UTF-8 JSON total including base64, up to 20 assets. Large templates require a different storage design; do not shrink or alter company assets without approval. Private Script Properties hold versioned chunks with an integrity hash; only approved script editors should have access. A single file is stored and reused for both manual send channels. Legacy Drive reference blocks sending until import or explicit switch to plain text. All tabs OFF required to edit. No old recipient data or merge variables. Verify actual email fidelity in a controlled mailbox.
+Open the same /dev URL. Then repeat with sheets, mail, trigger, stopping at the first failure. Each stage adds exactly one service group cumulatively. The probe functions do not run during doGet; in the editor run scopeProbe if Google requires authorization. The mail probe reads quota only, not sending; trigger probe lists only; Sheets probe checks whether there is an active spreadsheet without reading rows. The private sheet scope helper is not called by the page or probe. No values identifying a person or workbook are returned by the probes. A stage failure shows the added service group or authorization change is implicated, not necessarily that its API is defective.
 
-Run node tests/manual-sending-v42.cjs, node tests/selftest.cjs and node tests/local-mail-v44.cjs. These are isolated tests, not actual Workspace delivery tests. Do not enable customer tabs until real QA. Only push src (clasp rootDir). If a local rename was staged in Codespaces, back up/stash it before pulling this commit; do not reapply the superseded rename.
+When finished, preserve results, restore the diagnostic generated file with git restore src/Code.gs (only that generated file), switch back to feature/private-html-mail-v4, and push the original full source. Do not enable customer tabs until the web app works and safe delivery QA succeeds. All company template files stay local/private.
 
----
-
-## V4.3 — Fixed generic email
-
-Use the same approved private email content for every manually selected recipient. Recipient name remains visible for identification in the recipient list, but neither name nor email address is merged into the message; only the actual recipient address is used for delivery. Blank names do not block delivery to a valid selected address. Remove any old merge placeholders and recipient-specific text from both plain and HTML templates while all tabs are OFF; templates containing legacy placeholders are rejected. Re-approve the private JSON and verify the exact preview. Keep the actual company template and assets in restricted Drive, never in this public repository. No actual email is sent by updating the repository.
-
-# V4.2 — Manual Sending (OFF / ON)
-
-Only two per-tab modes: OFF blocks all sends; ON permits a single explicit user checkbox approval in Sheets or confirmed Web App approval. The recipient is always the actual selected row's email, without redirection or a test subject prefix. Enabling ON does not send, scan or replay existing checked rows. All tabs with legacy mode values (LIVE, TEST, DRY_RUN or unknown) read as OFF on upgrade; reconnect or explicitly enable ON after reviewing. Old test mailbox configuration is ignored and removed from the tab configuration on save. Historical TEST_SENT and DRY_RUN_OK statuses remain readable and retryable on a fresh approval; SENT/SENDING/REVIEW_REQUIRED remain protected.
-
-Both channels share one send engine and ScriptLock, one installable edit trigger per workbook, and the existing two columns. No polling, batch send, automatic retry, extra hosting, or additional database. Cross-tab exact email duplicate protection includes OFF tabs. Stale checkboxes may only be manually cleared in OFF, without erasing history. Do not edit or sort recipient identities during sending or operate multiple deployments. Uncertain mail requires mailbox reconciliation, never automatic retry.
-
-Upgrade the same private Apps Script deployment with every tab OFF. Configure the private HTML template and inspect its preview. For real QA use a separate disposable tab in the same workbook, with synthetic names and email addresses you control; keep customer tabs OFF. Enable only the disposable tab, approve one row in Sheets and a different controlled address/alias in Web App (the duplicate guard intentionally blocks a repeated recipient). Check actual email, attachment, signature and status. No recipient override exists. Turn OFF again until ready. Do not deploy or send to customers before QA.
-
-Run `node tests/manual-sending-v42.cjs` and `node tests/selftest.cjs`. Mock results do not prove Workspace runtime delivery. No actual email is sent by these tests.
-
-The following historical notes retain the private template schema and prior setup details. Any references to former DRY_RUN, TEST and LIVE modes or test email configuration are obsolete; use the V4.2 instructions above.
-
----
-
-# Private HTML template integration (V4 candidate)
-
-This branch extends the V3.7 production source; it is NOT a recovery of the V3.9 offline UI. Do not deploy until a disposable spreadsheet and authorized mailbox pass QA. No real mail was sent during development.
-
-Keep the private JSON and assets in restricted company Drive, accessible only to the approved sender. Never commit them. Remove all former recipient information from the source message. Use a fixed generic greeting with no recipient-specific variables. Create a UTF-8 JSON file with this schema:
-
-```json
-{
-  "version": 1,
-  "subject": "Discord invitation",
-  "body": "Hello customer",
-  "htmlBody": "<p>Hello customer</p>",
-  "assets": []
-}
-```
-
-Each asset is {"kind":"attachment" or "inline", "name":"filename.ext", "fileId":"private Drive file ID", "sha256":"64-character lowercase SHA-256 of original binary", "cid":"image1" (inline only)}. HTML references inline assets using src="cid:image1". Use exported original MIME files and their byte hashes, not a screenshot. JSON limit 512 KiB; total assets 18 MiB; max 30 assets. Original JSON schema from the offline template is not yet verified and may need conversion. HTML preview blocks remote resources; inline preview capped at 1 MiB, actual send uses the verified blobs. Exact appearance varies by email client. Review external URLs/tracking and confidential attachment content before approving.
-
-Deploy the same private Apps Script project with src/PrivateMail.gs, Code.gs, Manager.gs, Manager.html and appsscript.json; authorize the added Drive read-only scope. Keep all tabs OFF first. In Email Editor select Edit and connect the restricted JSON. The JSON SHA-256 is pinned; each asset is verified against its declared SHA-256 on every composition. Changed, inaccessible, or invalid content fails closed, no silent fallback. Plain text template remains available only via explicit switch. Review the saved preview. Reuse existing 07/08 mapping, two columns and one trigger. DRY_RUN verifies composition without sending; TEST only to approved controlled mailbox; LIVE only after administrator verification. Click individual recipient checkboxes, never automatically send to all rows. No data changes on deployment alone; check actual behavior before enabling LIVE. Existing triggers may need reauthorization after adding scopes.
-
-# SBR Discord Email Manager — V3.7 email-focused source update
-
-The editable follow-up field introduced in V3.5 has been removed from the production recipient table, mapping UI and backend. The follow-up page reader and save RPC no longer exist. Existing spreadsheet data and column J remain untouched; legacy follow-up mapping properties are ignored and omitted from new configurations. The mail engine, per-tab configuration, duplicate protection and pagination are unchanged. Optional read-only recipient details remain available when mapped. No deployment or real Sheets edits were performed. V3.6 dashboard graphs and unified Settings, and V3.6.1 full-width sidebar toggle, currently belong to the offline preview and have not yet been ported to this production branch. Deploy only after integrating and testing the desired production UI.
-
----
-
-# SBR Discord Email Manager V3.5 — editable follow-up
-
-Adds SBR wordmark from InternFlow, an explicitly mapped editable follow-up text column and a per-row save/cancel UI. Verified source headers: 07 Call List and 08 All Skill Pass both use column J for ผลการติดตาม, B for name, D for email and F for package. Reconnect each registered tab and confirm mapping; do not hardcode workbook IDs. No new system columns or triggers. Follow-up reads are restricted to the current page; writes use literal text, verify row identity/header/previous value, and reject formulas, validation, merged or uneditable cells. Drafts stay in page memory only; no automatic send or save. ScriptLock serializes app writes but does not make concurrent manual Sheets edits atomic. Rich-text runs in a saved follow-up cell are replaced by plain text; cell formatting is retained. No actual sheet changes or real deployment in this revision. Offline preview uses synthetic data; browser interaction and mock write guard tests passed.
-
----
-
-# Discord Email Manager V3.4 — scoped reads and persistent pagination
-
-**Current behavior overrides older fixed-cap and pagination notes below.**
-
-- Removed the application-defined maximum of 12 tabs, 20,000 rows per tab and 40,000 rows total. One registered Google Sheets workbook and one installable edit trigger remain. Google quotas, Script Properties capacity and runtime still apply.
-- Normal single-tab list/search reads only the selected tab's mapped columns in batches of 2,000. All-tab views and Dashboard necessarily aggregate registered tabs. The explicit duplicate/review filters additionally scan only email/status/legacy evidence from other registered tabs. Ordinary selected-tab duplicate indicators are scoped to that tab and labeled accordingly.
-- Every LIVE send still checks all registered tabs, including paused tabs, under ScriptLock. Uses Sheets TextFinder literal case-insensitive candidate lookup in the email column and verifies normalized full email equality before reading matching rows' status and legacy timestamp. No full-column array download for the live duplicate gate. Lookup failure stops sending; no cached results authorize sending.
-- Read loops check a 240-second budget and reject incomplete results. This is a cooperative time guard, not a guarantee that a single Google service call cannot exceed its own runtime. Exact totals/search/sort still scan selected mapped columns; very large selections may time out or hit memory/service limits. No new background job, polling, cache or database.
-- Recipients remembers offset when leaving for Settings, Sheets, Editor or Dashboard and returning; current search/package filters remain in the running page. Last unfiltered-by-text/package offset, tab, status, sort and page size persist locally, without storing names, emails, search strings or package values. Changing filters or page size resets page one. A shrinking result set clamps to the last available page.
-- Numbered page buttons show first/last and nearby pages, with an explicit jump-to-page field. Still supports 25/50/100/200 per page. Refreshing re-reads source data, not stale cached customer data.
-- Mock verification: 15 backend assertions (scoped reads, cross-tab audits, exact duplicate gate, >20,000 rows, deadline and clamping); six pager model assertions; client JS syntax and static ID checks. Browser/real Sheets TextFinder performance, live mail, and deployment remain untested.
-
----
-
-# Discord Email Manager V3.3 — multi-tab
-
-**Current instructions (supersede older single-tab sections below).** One workbook, up to 12 saved tabs (e.g. 07 and 08), one installable edit trigger for that workbook. Add each tab via Google Sheets → inspect workbook → choose tab → confirm mapping → save. Reuse existing system columns. Each tab starts OFF; reconnecting one pauses that tab, not other tabs unless trigger replacement is necessary. Configure each tab's mode independently in Settings; Dashboard stop pauses all. Editing the shared email requires all tabs OFF. Disconnect pauses all and removes this project's trigger, but retains mappings and sheet data. Reconnect to restore the trigger; do not connect a second workbook to this installation.
-
-- V3.2 migration: previously configured tab remains visible but OFF until reconnected. Original properties and sheet history retained.
-- Per-tab mapping stored in Script Properties; optional package, note, nickname, phone, purchase date read from source columns. Notes and detail-only fields are fetched only on opening detail, including attached Google Sheets cell note in the mapped note column. No editing notes from the web, no notes in emails, no duplicated customer database. No separate system spreadsheet created.
-- Recipients can show all registered tabs or a selected tab, with search and filters. Tab ID plus row identify the record; 25/50/100/200 per page (default 100). Device-local preferences store tab ID, page size, status and sort only; no customer names, emails, search query, or package values stored locally.
-- Duplicate warnings include paused registered tabs. Before each LIVE send (web or sheet), ScriptLock-protected guard checks current matching email statuses across those tabs and blocks prior SENT, SENDING, REVIEW_REQUIRED, legacy timestamp or unknown non-retryable status. Pending duplicates can receive only the first live send while historical evidence stays intact. This is NOT a permanent delivery ledger: removed/moved/overwritten history, unregistered tabs, other scripts or concurrent human edits are outside the guarantee. A dedicated durable private ledger is a separate future option.
-- Limit 20,000 physical data rows per tab, 40,000 across saved tabs for scan/search; dashboard and search scan relevant mapped columns on the server. Notes are not scanned. No polling, no new trigger per tab, no separate database. Source/header or duplicate-check errors block live sends rather than bypass checks. Use trusted sheet editors and preserve status history.
-- Mock integration: 22 assertions passed including 07/08 setup, one trigger, independent mode, tab and package filter, details + attached notes, duplicate delivery prevention, edit routing, pause/disconnect. JavaScript syntax checked. No real Sheets, Apps Script deployment, email or browser tests in this revision.
-
----
-
-## Earlier release notes (historical)
-
-
-Single Discord invitation email, Google Sheets + Apps Script + MailApp. No external hosting, polling, AI API, campaigns or template dropdown. Private administrator web app.
-
-## Upgrade safely
-
-1. Back up the spreadsheet and original script/configuration. Use the **same standalone Apps Script project**; never run multiple installations against the same workbook. Set the old MODE=OFF and disable/archive old web app deployments before replacing source.
-2. Replace Code.gs, Manager.gs and the HTML file named Manager with the files in src/. Keep the manifest in src/appsscript.json. Remove superseded code from the project only; do not delete spreadsheet columns or old logs.
-3. Set WEB_ADMIN_EMAIL in private Script Properties to the sender/installer's Google email. Optionally retain the existing APPROVER_EMAILS (comma-separated). Deploy as web app executing as yourself, access Only myself. Authorize Google permissions. Missing active identity fails closed.
-4. Open Google Sheets in the private console, paste a sheet URL, choose a tab, confirm detected name/email columns. Choose automatic (default) or existing empty manual columns. Confirm connection. A connection starts OFF.
-5. Save the real Discord email, link and plain-text signature in Email Editor (no customer data hardcoded in public code). No recipient variables. Save while OFF.
-6. Test both web and sheet approvals in DRY_RUN; then TEST to a controlled mailbox. Confirm identity, checkboxes, statuses, and that repeated approval of a SENT row is blocked. Only then enable LIVE intentionally. No real delivery verified by this repository.
-7. Disconnect stops this project's matching edit trigger and retains existing data and remembered column mapping. On reconnection mode starts OFF again.
-
-## Sheet behavior
-
-- Automatic adds only two headers after the last used column: ส่งอีเมล Discord and สถานะการส่ง. Existing pair is reused; partial/duplicate/conflicting layouts are rejected. Manual mode uses existing columns, initially empty below headers, or the recognized/remembered pair. Does not overwrite user data.
-- Legacy V1/V2 sheets with Email Template / Approve Send / Email Status / Sent At reuse approval and status columns. Legacy Sent At remains checked by the guard. Old template, timestamp and logs are kept, not deleted. Legacy status values that are ambiguous block sending. Review old history before connecting; do not rename/remove old columns while upgrading.
-- Status holds machine-readable code and Bangkok timestamp in one cell. SENT means MailApp accepted the send, not guaranteed inbox delivery. SENDING and REVIEW_REQUIRED require manual review, never automatically retry. Unknown nonempty status also blocks sending.
-- One active source tab at a time; one matching edit trigger for the active workbook. Reconnecting the same workbook reuses its trigger, changing workbook removes this project's obsolete matching triggers. Other projects' triggers are not visible or managed.
-- Trigger ignores unrelated edits before reading customer rows or invoking MailApp. Web approval calls the same locked engine directly. Refresh web to see external edits; no realtime polling. Checkbox selection from the web has a confirmation.
-- Checkbox validation is applied across the current sheet grid, not by per-row triggers. When grid capacity grows beyond the configured range, reconnect to extend validation/protection. Manual columns require trusted administrator selection.
-- Dashboard reads only summary, sheet inspection reads tab names then headers of selected tab, Recipients reads 25 rows and only required columns. No full customer-list loading.
-- ScriptLock protects requests in this project; it cannot lock human edits, sorts, copies, or row moves. Restrict sheet editors to trusted staff, don't reorder/edit rows during sending, and never manually clear statuses. Repeated sends across different rows, copies, other projects or modified status cells are not covered.
-- Status range and approval ranges are protected. Google may withhold edit actor identity; test on the actual sender/editor accounts. Sheet owners may bypass protections. Mode OFF pauses sends, not mail already accepted by MailApp. No automatic retries.
-- Logs are status timestamps in the private sheet plus Apps Script execution log event ID, row and outcome; old log tabs retained. No new log tab or extra system columns for a fresh connection.
-- One plain-text message and signature; HTML/image/signature fidelity, bulk sends and multi-workbook simultaneous activation are not implemented. No new email is sent until explicit approval and a valid mode.
-- Validation in this revision: client JS syntax check, nine pure helper checks and simulated integration assertions for auto-append, reconnection, manual reuse, legacy detection, dry-run, test, duplicate protection and disconnect. No real Google runtime/deployment or mail tested.
-
-MIT. Never commit real customer data, IDs, private email text or credentials.
-
-## V3.1 visual refresh
-
-- Design reference: [SBR InternFlow AdminV1043.html](https://github.com/khem001/sbr-internflow/blob/feature/v1043-v3-ui-live-sync-20261115/AdminV1043.html) and [modal refactor](https://github.com/khem001/sbr-internflow/blob/feature/v1043-v3-ui-live-sync-20261115/rebuild-v3/V3_MODAL_REFACTOR_TH.md). Reuse design tokens and native dialog patterns, not InternFlow's business logic.
-- Embedded SVG assets from theSVG: [Gmail 2026](https://github.com/glincker/thesvg/blob/main/public/icons/gmail-2026/default.svg), [Sheets 2026](https://github.com/glincker/thesvg/blob/main/public/icons/google-sheets-2026/default.svg), [Apps Script](https://github.com/glincker/thesvg/blob/main/public/icons/google-apps-script/default.svg) (existing logo, no 2026 redesign verified), [Discord](https://github.com/glincker/thesvg/blob/main/public/icons/discord/default.svg). Brand trademarks remain their respective owners'. SVG IDs are namespaced; no external runtime CDN. Discord is a link destination, not a bot integration.
-- Four native dialogs, collapsible sidebar, service cards, status badges, table retained while loading. No backend or trigger change. Static HTML/JS checks only; browser and authenticated Apps Script QA pending.
-
-## V3.2 — recipient search and filters
-
-- Existing connected source remains valid. To enable package filtering, reconnect the same tab and select the optional package column; connection returns to OFF. Existing two system columns and matching trigger are reused. Package data is read-only. No new system columns or triggers.
-- Search name/email case-insensitively; combine exact package and status filters, 25/50 rows per page, sort by name or most recent V3 SENT timestamp. Packages in one cell may be separated by newline or semicolon; other delimiters are treated literally. Up to 500 distinct options, each at most 500 characters. Duplicate email flags (case-insensitive, trimmed) are warnings within the active tab, not cross-row send blocks; malformed recipients are disabled. Blank customer rows are excluded.
-- Dashboard totals categorize records into sent, pending and review, with drill-down. No package reads for dashboard. Duplicate/invalid filters are separate. Review includes invalid data, unresolved/failed statuses or checked-but-unsent rows.
-- Search uses 350 ms debounce, stale-response rejection, first-load skeleton, and partial row refresh after ordinary approvals. Status-filtered/recent-sorted views re-query after approval to preserve ordering and counts. The browser receives only one page plus bounded package options. Server scans mapped columns in chunks of 2,000 up to 20,000 rows per active tab; it does not fetch all spreadsheet columns or store customer records in persistent cache. Large tabs must be split/archive before using recipient search. No polling. Real-world speed depends on sheet size.
-- One active tab, no simultaneous multi-tab sends, no bulk send, no extra phone/date data collection. The send engine and its existing per-row deduplication are unchanged. Web approval additionally verifies the mapped package before sending.
-- Validation: 18 isolated mock assertions passed for filtering, counts, dedup warning, invalid recipients, ordering, bounds and optional mapping; client JavaScript parsed and IDs checked. Real Apps Script, browser interaction and live email not tested for this revision.
+The baseline and stage builder were checked with a JavaScript mock; actual Apps Script behavior must be tested in the original project.
