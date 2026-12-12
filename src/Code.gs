@@ -72,10 +72,11 @@ function snapshot_(sh,c,row){
 }
 function sameSnapshot_(a,b){return ['row','name','email','checked','status','legacySent'].every(k=>a[k]===b[k])}
 function message_(){
+ const cfg=privateMailConfig_();if(cfg)return privateMailRead_(cfg.id,cfg.hash);
  const raw=props_().getProperty(SEA.mail);if(!raw)throw Error('Save the Discord email first.');
  const m=JSON.parse(raw);if(!m.subject||!m.body||/[\r\n]/.test(m.subject))throw Error('Invalid email.');return m;
 }
-function compose_(m,v){const subject=render_(m.subject,v).trim(),body=render_(m.body+(m.signature?'\n\n'+m.signature:''),v);if(!subject||/[\r\n]/.test(subject)||!body.trim())throw Error('Invalid rendered email.');return {subject,body}}
+function compose_(m,v){if(m.privateHtml)return composePrivate_(m,v);const subject=render_(m.subject,v).trim(),body=render_(m.body+(m.signature?'\n\n'+m.signature:''),v);if(!subject||/[\r\n]/.test(subject)||!body.trim())throw Error('Invalid rendered email.');return {subject,body}}
 function eventActor_(e){try{return String(e.user?e.user.getEmail():'').toLowerCase()}catch(_){return ''}}
 function eventMatches_(e,c){return !!(c&&c.uid&&e&&e.range&&e.source&&String(e.triggerUid)===String(c.uid)&&e.source.getId()===c.id&&e.range.getSheet().getSheetId()===c.gid&&e.range.getNumRows()===1&&e.range.getNumColumns()===1&&e.range.getColumn()===c.sendCol&&e.range.getRow()>1&&e.value==='TRUE'&&e.oldValue!=='TRUE')}
 function handleApprovalEdit(e){
@@ -105,7 +106,7 @@ function sendApprovedRow_(sh,c,row,actor){
  if(!sameSnapshot_(before,snapshot_(sh,c,row)))return fail('ROW_CHANGED');
  record('SENDING');SpreadsheetApp.flush();
  try{
-  MailApp.sendEmail({to:c.mode==='TEST'?c.testTo:email,subject:(c.mode==='TEST'?'[TEST] ':'')+msg.subject,body:msg.body});
+  MailApp.sendEmail({...msg,to:c.mode==='TEST'?c.testTo:email,subject:(c.mode==='TEST'?'[TEST] ':'')+msg.subject});
   const result=record(c.mode==='TEST'?'TEST_SENT':'SENT');
   if(c.mode==='TEST')box.setValue(false);
   SpreadsheetApp.flush();return result;
