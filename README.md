@@ -28,3 +28,9 @@ Single Discord invitation email, Google Sheets + Apps Script + MailApp. No exter
 - Validation in this revision: client JS syntax check, nine pure helper checks and simulated integration assertions for auto-append, reconnection, manual reuse, legacy detection, dry-run, test, duplicate protection and disconnect. No real Google runtime/deployment or mail tested.
 
 MIT. Never commit real customer data, IDs, private email text or credentials.
+
+## V3.1 visual refresh
+
+- Design reference: [SBR InternFlow AdminV1043.html](https://github.com/khem001/sbr-internflow/blob/feature/v1043-v3-ui-live-sync-20261115/AdminV1043.html) and [modal refactor](https://github.com/khem001/sbr-internflow/blob/feature/v1043-v3-ui-live-sync-20261115/rebuild-v3/V3_MODAL_REFACTOR_TH.md). Reuse design tokens and native dialog patterns, not InternFlow's business logic.
+- Embedded SVG assets from theSVG: [Gmail 2026](https://github.com/glincker/thesvg/blob/main/public/icons/gmail-2026/default.svg), [Sheets 2026](https://github.com/glincker/thesvg/blob/main/public/icons/google-sheets-2026/default.svg), [Apps Script](https://github.com/glincker/thesvg/blob/main/public/icons/google-apps-script/default.svg) (existing logo, no 2026 redesign verified), [Discord](https://github.com/glincker/thesvg/blob/main/public/icons/discord/default.svg). Brand trademarks remain their respective owners'. SVG IDs are namespaced; no external runtime CDN. Discord is a link destination, not a bot integration.
+- Four native dialogs, collapsible sidebar, service cards, status badges, table retained while loading. No backend or trigger change. Static HTML/JS checks only; browser and authenticated Apps Script QA pending.
