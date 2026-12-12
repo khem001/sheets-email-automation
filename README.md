@@ -1,4 +1,18 @@
-# Discord Email Manager V3
+# Discord Email Manager V3.3 — multi-tab
+
+**Current instructions (supersede older single-tab sections below).** One workbook, up to 12 saved tabs (e.g. 07 and 08), one installable edit trigger for that workbook. Add each tab via Google Sheets → inspect workbook → choose tab → confirm mapping → save. Reuse existing system columns. Each tab starts OFF; reconnecting one pauses that tab, not other tabs unless trigger replacement is necessary. Configure each tab's mode independently in Settings; Dashboard stop pauses all. Editing the shared email requires all tabs OFF. Disconnect pauses all and removes this project's trigger, but retains mappings and sheet data. Reconnect to restore the trigger; do not connect a second workbook to this installation.
+
+- V3.2 migration: previously configured tab remains visible but OFF until reconnected. Original properties and sheet history retained.
+- Per-tab mapping stored in Script Properties; optional package, note, nickname, phone, purchase date read from source columns. Notes and detail-only fields are fetched only on opening detail, including attached Google Sheets cell note in the mapped note column. No editing notes from the web, no notes in emails, no duplicated customer database. No separate system spreadsheet created.
+- Recipients can show all registered tabs or a selected tab, with search and filters. Tab ID plus row identify the record; 25/50/100/200 per page (default 100). Device-local preferences store tab ID, page size, status and sort only; no customer names, emails, search query, or package values stored locally.
+- Duplicate warnings include paused registered tabs. Before each LIVE send (web or sheet), ScriptLock-protected guard checks current matching email statuses across those tabs and blocks prior SENT, SENDING, REVIEW_REQUIRED, legacy timestamp or unknown non-retryable status. Pending duplicates can receive only the first live send while historical evidence stays intact. This is NOT a permanent delivery ledger: removed/moved/overwritten history, unregistered tabs, other scripts or concurrent human edits are outside the guarantee. A dedicated durable private ledger is a separate future option.
+- Limit 20,000 physical data rows per tab, 40,000 across saved tabs for scan/search; dashboard and search scan relevant mapped columns on the server. Notes are not scanned. No polling, no new trigger per tab, no separate database. Source/header or duplicate-check errors block live sends rather than bypass checks. Use trusted sheet editors and preserve status history.
+- Mock integration: 22 assertions passed including 07/08 setup, one trigger, independent mode, tab and package filter, details + attached notes, duplicate delivery prevention, edit routing, pause/disconnect. JavaScript syntax checked. No real Sheets, Apps Script deployment, email or browser tests in this revision.
+
+---
+
+## Earlier release notes (historical)
+
 
 Single Discord invitation email, Google Sheets + Apps Script + MailApp. No external hosting, polling, AI API, campaigns or template dropdown. Private administrator web app.
 
