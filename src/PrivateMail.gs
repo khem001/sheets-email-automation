@@ -3,7 +3,6 @@ const PRIVATE_MAIL_KEY='DISCORD_PRIVATE_MAIL_V4';
 const PRIVATE_JSON_LIMIT=512*1024, PRIVATE_ATTACHMENT_LIMIT=18*1024*1024;
 function sha256Mail_(bytes){return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,bytes).map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('')}
 function mailFileId_(v){const s=String(v||'').trim();const m=s.match(/^https:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)(?:\/[^?#]*)?(?:[?#].*)?$/);const id=m?m[1]:s;if(!/^[A-Za-z0-9_-]{10,150}$/.test(id))throw Error('Invalid Drive file ID.');return id}
-function mailEscape_(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function privateMailConfig_(){const raw=props_().getProperty(PRIVATE_MAIL_KEY);return raw?JSON.parse(raw):null}
 function privateMailRead_(id,pin){
  const f=DriveApp.getFileById(mailFileId_(id));if(f.getSize()>PRIVATE_JSON_LIMIT)throw Error('Template JSON is too large.');
@@ -25,8 +24,8 @@ function privateMailRead_(id,pin){
  for(const match of m.htmlBody.matchAll(/cid:([A-Za-z0-9_.@-]+)/gi)){if(!cids.has(match[1]))throw Error('Missing inline image.')}
  return {privateHtml:true,subject:m.subject,body:m.body,htmlBody:m.htmlBody,assets:loaded,hash};
 }
-function composePrivate_(m,v){
- const subject=render_(m.subject,v).trim(),body=render_(m.body,v),htmlBody=render_(m.htmlBody,{name:mailEscape_(v.name),email:mailEscape_(v.email)});
+function composePrivate_(m){
+ const subject=fixedMailText_(m.subject).trim(),body=fixedMailText_(m.body),htmlBody=fixedMailText_(m.htmlBody);
  if(!subject||/[\r\n]/.test(subject)||!body.trim()||!htmlBody.trim())throw Error('Invalid private rendered email.');
  const msg={subject,body,htmlBody},attachments=[],inlineImages={};
  for(const x of m.assets){if(x.kind==='attachment')attachments.push(x.blob);else inlineImages[x.cid]=x.blob}
@@ -36,19 +35,19 @@ function managerUsePrivateTemplate(input){
  admin_();return locked_(()=>{
   if(tabs_().some(c=>c.mode!=='OFF'))throw Error('Pause all tabs before changing templates.');
   const id=mailFileId_(input),m=privateMailRead_(id,'');
-  composePrivate_(m,{name:'Test User',email:'test@example.invalid'});
+  composePrivate_(m);
   props_().setProperty(PRIVATE_MAIL_KEY,JSON.stringify({id,hash:m.hash}));return true;
  });
 }
 function managerUsePlainTemplate(){
- admin_();return locked_(()=>{if(tabs_().some(c=>c.mode!=='OFF'))throw Error('Pause all tabs first.');const raw=props_().getProperty(SEA.mail);if(!raw)throw Error('No saved plain template.');compose_(JSON.parse(raw),{name:'Test User',email:'test@example.invalid'});props_().deleteProperty(PRIVATE_MAIL_KEY);return true});
+ admin_();return locked_(()=>{if(tabs_().some(c=>c.mode!=='OFF'))throw Error('Pause all tabs first.');const raw=props_().getProperty(SEA.mail);if(!raw)throw Error('No saved plain template.');compose_(JSON.parse(raw));props_().deleteProperty(PRIVATE_MAIL_KEY);return true});
 }
 function managerEditorState_(){
  const cfg=privateMailConfig_();
  if(!cfg)return {message:JSON.parse(props_().getProperty(SEA.mail)||'{}'),privateActive:false};
  // No silent fallback to the old plain message on a revoked or modified file.
  try{
-  const m=privateMailRead_(cfg.id,cfg.hash),msg=composePrivate_(m,{name:'Test User',email:'test@example.invalid'});
+  const m=privateMailRead_(cfg.id,cfg.hash),msg=composePrivate_(m);
   let preview=msg.htmlBody,budget=0;const previewImages=new Map();
   for(const x of m.assets.filter(x=>x.kind==='inline')){budget+=x.size;if(budget<=1024*1024){const uri='data:'+x.blob.getContentType()+';base64,'+Utilities.base64Encode(x.blob.getBytes());previewImages.set(x.cid,uri)}}
   preview=preview.replace(/cid:([A-Za-z0-9_.@-]+)/gi,(whole,cid)=>previewImages.get(cid)||whole);

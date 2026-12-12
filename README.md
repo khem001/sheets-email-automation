@@ -1,3 +1,7 @@
+## V4.3 — Fixed generic email
+
+Use the same approved private email content for every manually selected recipient. Recipient name remains visible for identification in the recipient list, but neither name nor email address is merged into the message; only the actual recipient address is used for delivery. Blank names do not block delivery to a valid selected address. Remove any old merge placeholders and recipient-specific text from both plain and HTML templates while all tabs are OFF; templates containing legacy placeholders are rejected. Re-approve the private JSON and verify the exact preview. Keep the actual company template and assets in restricted Drive, never in this public repository. No actual email is sent by updating the repository.
+
 # V4.2 — Manual Sending (OFF / ON)
 
 Only two per-tab modes: OFF blocks all sends; ON permits a single explicit user checkbox approval in Sheets or confirmed Web App approval. The recipient is always the actual selected row's email, without redirection or a test subject prefix. Enabling ON does not send, scan or replay existing checked rows. All tabs with legacy mode values (LIVE, TEST, DRY_RUN or unknown) read as OFF on upgrade; reconnect or explicitly enable ON after reviewing. Old test mailbox configuration is ignored and removed from the tab configuration on save. Historical TEST_SENT and DRY_RUN_OK statuses remain readable and retryable on a fresh approval; SENT/SENDING/REVIEW_REQUIRED remain protected.
@@ -16,14 +20,14 @@ The following historical notes retain the private template schema and prior setu
 
 This branch extends the V3.7 production source; it is NOT a recovery of the V3.9 offline UI. Do not deploy until a disposable spreadsheet and authorized mailbox pass QA. No real mail was sent during development.
 
-Keep the private JSON and assets in restricted company Drive, accessible only to the approved sender. Never commit them. Remove all former recipient information from the source message. Use {{name}} and {{email}} in text positions only. Create a UTF-8 JSON file with this schema:
+Keep the private JSON and assets in restricted company Drive, accessible only to the approved sender. Never commit them. Remove all former recipient information from the source message. Use a fixed generic greeting with no recipient-specific variables. Create a UTF-8 JSON file with this schema:
 
 ```json
 {
   "version": 1,
   "subject": "Discord invitation",
-  "body": "Hello {{name}}",
-  "htmlBody": "<p>Hello {{name}}</p>",
+  "body": "Hello customer",
+  "htmlBody": "<p>Hello customer</p>",
   "assets": []
 }
 ```
@@ -82,7 +86,7 @@ Single Discord invitation email, Google Sheets + Apps Script + MailApp. No exter
 2. Replace Code.gs, Manager.gs and the HTML file named Manager with the files in src/. Keep the manifest in src/appsscript.json. Remove superseded code from the project only; do not delete spreadsheet columns or old logs.
 3. Set WEB_ADMIN_EMAIL in private Script Properties to the sender/installer's Google email. Optionally retain the existing APPROVER_EMAILS (comma-separated). Deploy as web app executing as yourself, access Only myself. Authorize Google permissions. Missing active identity fails closed.
 4. Open Google Sheets in the private console, paste a sheet URL, choose a tab, confirm detected name/email columns. Choose automatic (default) or existing empty manual columns. Confirm connection. A connection starts OFF.
-5. Save the real Discord email, link and plain-text signature in Email Editor (no customer data hardcoded in public code). Variables: {{name}}, {{email}}. Save while OFF.
+5. Save the real Discord email, link and plain-text signature in Email Editor (no customer data hardcoded in public code). No recipient variables. Save while OFF.
 6. Test both web and sheet approvals in DRY_RUN; then TEST to a controlled mailbox. Confirm identity, checkboxes, statuses, and that repeated approval of a SENT row is blocked. Only then enable LIVE intentionally. No real delivery verified by this repository.
 7. Disconnect stops this project's matching edit trigger and retains existing data and remembered column mapping. On reconnection mode starts OFF again.
 

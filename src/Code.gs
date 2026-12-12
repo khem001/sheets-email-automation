@@ -1,4 +1,4 @@
-/** Discord Email Manager V4.2 — manual approval from Sheet or web; one shared send engine. */
+/** Discord Email Manager V4.3 — manual approval, fixed email content from Sheet or web; one shared send engine. */
 const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมล Discord',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','ON']});
 function props_(){return PropertiesService.getScriptProperties()}
 function admin_(){
@@ -58,7 +58,7 @@ function duplicateDelivery_(c,row,email){
 function locked_(fn){const l=LockService.getScriptLock();l.waitLock(30000);try{return fn()}finally{l.releaseLock()}}
 function validEmail_(s){return typeof s==='string'&&s.length<=254&&/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(s)}
 function stamp_(){return Utilities.formatDate(new Date(),'Asia/Bangkok','yyyy-MM-dd HH:mm:ss')}
-function render_(s,v){return String(s).replace(/\{\{\s*(\w+)\s*\}\}/g,(_,k)=>{if(!Object.prototype.hasOwnProperty.call(v,k))throw Error('Unknown field: '+k);return v[k]})}
+function fixedMailText_(s){const value=String(s||'');if(/\{\{[^{}]*\}\}/.test(value))throw Error('Email variables are no longer supported. Save a generic template without customer details.');return value}
 function header_(sh,col){return sh.getRange(1,col).getDisplayValue().trim()}
 function source_(c,workbook){
  if(!c)throw Error('Connect a spreadsheet first.');
@@ -78,7 +78,7 @@ function message_(){
  const raw=props_().getProperty(SEA.mail);if(!raw)throw Error('Save the Discord email first.');
  const m=JSON.parse(raw);if(!m.subject||!m.body||/[\r\n]/.test(m.subject))throw Error('Invalid email.');return m;
 }
-function compose_(m,v){if(m.privateHtml)return composePrivate_(m,v);const subject=render_(m.subject,v).trim(),body=render_(m.body+(m.signature?'\n\n'+m.signature:''),v);if(!subject||/[\r\n]/.test(subject)||!body.trim())throw Error('Invalid rendered email.');return {subject,body}}
+function compose_(m){if(m.privateHtml)return composePrivate_(m);const subject=fixedMailText_(m.subject).trim(),body=fixedMailText_(m.body+(m.signature?'\n\n'+m.signature:''));if(!subject||/[\r\n]/.test(subject)||!body.trim())throw Error('Invalid email.');return {subject,body}}
 function eventActor_(e){try{return String(e.user?e.user.getEmail():'').toLowerCase()}catch(_){return ''}}
 function eventMatches_(e,c){return !!(c&&c.uid&&e&&e.range&&e.source&&String(e.triggerUid)===String(c.uid)&&e.source.getId()===c.id&&e.range.getSheet().getSheetId()===c.gid&&e.range.getNumRows()===1&&e.range.getNumColumns()===1&&e.range.getColumn()===c.sendCol&&e.range.getRow()>1&&e.value==='TRUE'&&e.oldValue!=='TRUE')}
 function handleApprovalEdit(e){
@@ -98,9 +98,9 @@ function sendApprovedRow_(sh,c,row,actor,expected){
  const fail=code=>{record(code);box.setValue(false);SpreadsheetApp.flush();return code};
  if(c.mode!=='ON')return fail('DISABLED');
  if(!actor||!c.approvers.includes(actor))return fail('APPROVER_NOT_VERIFIED');
- const name=before.name.trim(),email=before.email.trim();
- if(!name||!validEmail_(email))return fail('INVALID_RECIPIENT');
- let m,msg;try{m=message_();msg=compose_(m,{name,email})}catch(_){return fail('INVALID_TEMPLATE')}
+ const email=before.email.trim();
+ if(!validEmail_(email))return fail('INVALID_RECIPIENT');
+ let m,msg;try{m=message_();msg=compose_(m)}catch(_){return fail('INVALID_TEMPLATE')}
  try{if(duplicateDelivery_(c,row,email))return fail('DUPLICATE_DELIVERY')}catch(_){return fail('DUPLICATE_CHECK_FAILED')}
  if(MailApp.getRemainingDailyQuota()<1)return fail('QUOTA_EXHAUSTED');
  if(!sameSnapshot_(before,snapshot_(sh,c,row)))throw Error('Row changed during checks. Review row and checkbox. No email sent.');
@@ -113,6 +113,6 @@ function sendApprovedRow_(sh,c,row,actor,expected){
 }
 function runSelfTests(){
  admin_();
- const checks=[validEmail_('a@example.com'),!validEmail_('a@example.com,b@example.com'),retryable_('TEST_SENT | 2026-01-01'),!retryable_('SENT | 2026-01-01'),!retryable_('SENDING'),!retryable_('REVIEW_REQUIRED'),!retryable_('unknown status'),render_('Hi {{name}}',{name:'Test'})==='Hi Test',compose_({subject:'Hi',body:'Join',signature:'Team'},{name:'Test'}).body==='Join\n\nTeam'];
+ const checks=[validEmail_('a@example.com'),!validEmail_('a@example.com,b@example.com'),retryable_('TEST_SENT | 2026-01-01'),!retryable_('SENT | 2026-01-01'),!retryable_('SENDING'),!retryable_('REVIEW_REQUIRED'),!retryable_('unknown status'),fixedMailText_('Hello customer')==='Hello customer',compose_({subject:'Hi',body:'Join',signature:'Team'}).body==='Join\n\nTeam'];
  if(checks.some(x=>!x))throw Error('Self test failed');return checks.length+' passed';
 }
