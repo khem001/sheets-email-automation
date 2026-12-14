@@ -1,0 +1,10 @@
+{
+  "name": "sbr-discord-email-manager",
+  "version": "4.7.0",
+  "private": true,
+  "scripts": {
+    "setup": "node scripts/setup-sheets.cjs",
+    "cleanup": "node scripts/setup-sheets.cjs --cleanup",
+    "test": "node tests/selftest.cjs && node tests/manual-sending-v42.cjs && node tests/local-mail-v44.cjs && node tests/private-web-v45.cjs && node tests/sheets-only-v47.cjs"
+  }
+}
