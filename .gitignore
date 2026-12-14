@@ -11,3 +11,5 @@ private/
 credentials*.json
 service-account*.json
 *.log
+
+src/SbrLocalSetup.gs
