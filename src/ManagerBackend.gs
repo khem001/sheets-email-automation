@@ -1,5 +1,5 @@
 /** Private Discord email console. All public endpoints authenticate the installer. */
-function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.5 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Discord Email Manager')}
+function doGet(){return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR: manage email in Google Sheets.</body></html>').setTitle('SBR Sheets')}
 function sheetId_(url){const m=String(url).trim().match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)(?:\/|$)/);if(!m)throw Error('Use a Google Sheets link.');return m[1]}
 function getSheet_(id,gid){const ss=SpreadsheetApp.openById(id),sh=ss.getSheets().find(s=>s.getSheetId()===Number(gid));if(!sh)throw Error('Sheet not found.');return sh}
 function headers_(sh){return sh.getLastColumn()?sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(x=>x.trim()):[]}
@@ -14,7 +14,7 @@ function protection_(sh,range,key,allowed){
 }
 function findPair_(h){
  const positions=name=>h.map((v,i)=>v===name?i+1:0).filter(Boolean);
- const a=positions(SEA.sendHeader),b=positions(SEA.statusHeader);
+ const a=[...positions(SEA.sendHeader),...positions('ส่งอีเมล Discord')],b=positions(SEA.statusHeader);
  const old=[];for(let i=0;i<h.length-3;i++)if(h.slice(i,i+4).join('|')==='Email Template|Approve Send|Email Status|Sent At')old.push({sendCol:i+2,statusCol:i+3,legacySentCol:i+4});
  if(old.length>1)throw Error('Multiple legacy layouts. Review manually.');
  if(a.length||b.length){if(a.length!==1||b.length!==1||old.length)throw Error('Incomplete or conflicting Discord columns. Review manually.');return {sendCol:a[0],statusCol:b[0]}}
@@ -183,12 +183,12 @@ function managerSaveMessage(m){
 }
 function managerSetMode(mode,gid){
  admin_();return locked_(()=>{const tabs=tabs_(),c=tabs.find(c=>c.gid===Number(gid));if(!c)throw Error('Select a configured tab.');if(!SEA.modes.includes(mode))throw Error('Invalid mode.');
-  if(mode!=='OFF'){if(c.legacyUpgrade)throw Error('Reconnect tab after upgrading.');source_(c);compose_(message_());if(!ScriptApp.getProjectTriggers().some(t=>t.getUniqueId()===c.uid))throw Error('Reconnect to restore trigger.');}
+  if(mode!=='OFF'){if(c.legacyUpgrade)throw Error('Reconnect tab after upgrading.');if(c.localImportVersion===47&&(!c.eligibilityCol||!Array.isArray(c.allowedStatuses)||!c.allowedStatuses.length))throw Error('Configure allowed customer statuses first.');source_(c);compose_(message_());if(!ScriptApp.getProjectTriggers().some(t=>t.getUniqueId()===c.uid))throw Error('Reconnect to restore trigger.');}
   saveTab_({...c,mode});return mode;
  });
 }
 function managerApprove(s){
- const actor=admin_();return locked_(()=>{const c=s?tab_(s.id,s.gid):null;if(!c||!s||s.id!==c.id||s.gid!==c.gid||s.mode!==c.mode||c.mode!=='ON')throw Error('Source or mode changed. Refresh.');
+ const actor=admin_();return locked_(()=>{const c=s?tab_(s.id,s.gid):null;if(c&&c.localImportVersion===47)throw Error('Web approval disabled. Use Sheets.');if(!c||!s||s.id!==c.id||s.gid!==c.gid||s.mode!==c.mode||c.mode!=='ON')throw Error('Source or mode changed. Refresh.');
   if(!c.approvers.includes(actor))throw Error('Not authorized.');
   const sh=source_(c);if(!Number.isInteger(s.row)||s.row<2||s.row>sh.getLastRow())throw Error('Row moved.');
   const current=snapshot_(sh,c,s.row);if(!sameSnapshot_(s,current)||current.checked||current.legacySent||!retryable_(current.status))throw Error('Row changed or already processed. Refresh.');
