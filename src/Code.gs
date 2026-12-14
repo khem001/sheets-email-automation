@@ -1,5 +1,5 @@
 /** Discord Email Manager V4.5 — manual approval, fixed email content from Sheet or web; one shared send engine. */
-const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมล Discord',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','ON']});
+const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมลอัตโนมัติ',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','ON']});
 function props_(){return PropertiesService.getScriptProperties()}
 // The web deployment is explicitly MYSELF / USER_DEPLOYING.
 function admin_(){
@@ -14,7 +14,7 @@ const TAB_PREFIX='DISCORD_TAB_V33:';
 function manualConfig_(c){const {testTo,...rest}=c;return {...rest,mode:c.mode==='ON'?'ON':'OFF'}}
 function tabs_(){
  const p=props_(),all=p.getProperties();
- const tabs=Object.keys(all).filter(k=>k.startsWith(TAB_PREFIX)).map(k=>{const c=JSON.parse(all[k]);return manualConfig_({...c,mode:c.localImportVersion===45?c.mode:'OFF'})});
+ const tabs=Object.keys(all).filter(k=>k.startsWith(TAB_PREFIX)).map(k=>{const c=JSON.parse(all[k]);return manualConfig_({...c,mode:c.localImportVersion===47?c.mode:'OFF'})});
  if(tabs.length)return tabs.sort((a,b)=>String(a.sheet).localeCompare(String(b.sheet),'th',{numeric:true}));
  const old=config_();return old?[manualConfig_({...old,mode:'OFF',legacyUpgrade:true})]:[];
 }
@@ -26,7 +26,7 @@ function saveTab_(c){
   p.setProperty(SEA.config,JSON.stringify(manualConfig_({...old,mode:'OFF'})));
   p.setProperty(TAB_PREFIX+old.id+':'+old.gid,JSON.stringify(manualConfig_({...old,mode:'OFF',legacyUpgrade:true})));
  }
- const serialized=JSON.stringify(manualConfig_({...c,localImportVersion:45}));if(Utilities.newBlob(serialized).getBytes().length>7500)throw Error('Tab configuration too large.');
+ const serialized=JSON.stringify(manualConfig_({...c,localImportVersion:47}));if(Utilities.newBlob(serialized).getBytes().length>7500)throw Error('Tab configuration too large.');
  p.setProperty(TAB_PREFIX+c.id+':'+c.gid,serialized);
 }
 function optionalHeaders_(sh,c){
@@ -65,15 +65,16 @@ function source_(c,workbook){
  if(!c)throw Error('Connect a spreadsheet first.');
  const ss=workbook&&workbook.getId()===c.id?workbook:SpreadsheetApp.openById(c.id),sh=ss.getSheets().find(s=>s.getSheetId()===c.gid);
  if(!sh||![['nameCol','nameHeader'],['emailCol','emailHeader'],['sendCol','sendHeader'],['statusCol','statusHeader']].every(([k,h])=>header_(sh,c[k])===c[h]))throw Error('Sheet headers changed. Turn OFF and reconnect.');
+ if(c.eligibilityCol&&header_(sh,c.eligibilityCol)!==c.eligibilityHeader)throw Error('Eligibility header changed. Pause and reconnect.');
  if(c.legacySentCol&&header_(sh,c.legacySentCol)!=='Sent At')throw Error('Legacy Sent At header changed.');
  return sh;
 }
 function statusCode_(s){return String(s||'').split(' | ')[0].trim()}
-function retryable_(s){return ['','DISABLED','DRY_RUN_OK','TEST_SENT','INVALID_RECIPIENT','INVALID_TEMPLATE','QUOTA_EXHAUSTED','APPROVER_NOT_VERIFIED','ROW_CHANGED','DUPLICATE_DELIVERY','DUPLICATE_CHECK_FAILED'].includes(statusCode_(s))}
+function retryable_(s){return ['','DISABLED','DRY_RUN_OK','TEST_SENT','INVALID_RECIPIENT','INVALID_TEMPLATE','QUOTA_EXHAUSTED','APPROVER_NOT_VERIFIED','ROW_CHANGED','DUPLICATE_DELIVERY','DUPLICATE_CHECK_FAILED','INELIGIBLE_STATUS'].includes(statusCode_(s))}
 function snapshot_(sh,c,row){
- return {row,name:sh.getRange(row,c.nameCol).getDisplayValue(),email:sh.getRange(row,c.emailCol).getDisplayValue(),checked:sh.getRange(row,c.sendCol).isChecked()===true,status:sh.getRange(row,c.statusCol).getDisplayValue(),legacySent:!!(c.legacySentCol&&sh.getRange(row,c.legacySentCol).getValue()!=='')};
+ return {row,name:sh.getRange(row,c.nameCol).getDisplayValue(),email:sh.getRange(row,c.emailCol).getDisplayValue(),eligibility:c.eligibilityCol?sh.getRange(row,c.eligibilityCol).getDisplayValue().trim():'',checked:sh.getRange(row,c.sendCol).isChecked()===true,status:sh.getRange(row,c.statusCol).getDisplayValue(),legacySent:!!(c.legacySentCol&&sh.getRange(row,c.legacySentCol).getValue()!=='')};
 }
-function sameSnapshot_(a,b){return ['row','name','email','checked','status','legacySent'].every(k=>a[k]===b[k])}
+function sameSnapshot_(a,b){return ['row','name','email','eligibility','checked','status','legacySent'].every(k=>a[k]===b[k])}
 function message_(){
  const cfg=privateMailConfig_();if(cfg)return privateMailRead_(cfg);
  const raw=props_().getProperty(SEA.mail);if(!raw)throw Error('Save the Discord email first.');
@@ -99,6 +100,7 @@ function sendApprovedRow_(sh,c,row,actor,expected){
  const fail=code=>{record(code);box.setValue(false);SpreadsheetApp.flush();return code};
  if(c.mode!=='ON')return fail('DISABLED');
  if(!actor||!c.approvers.includes(actor))return fail('APPROVER_NOT_VERIFIED');
+ if((c.localImportVersion===47||c.eligibilityCol)&&(!c.eligibilityCol||!Array.isArray(c.allowedStatuses)||!c.allowedStatuses.includes(before.eligibility)))return fail('INELIGIBLE_STATUS');
  const email=before.email.trim();
  if(!validEmail_(email))return fail('INVALID_RECIPIENT');
  let m,msg;try{m=message_();msg=compose_(m)}catch(_){return fail('INVALID_TEMPLATE')}
