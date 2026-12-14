@@ -1,3 +1,21 @@
+# V4.7 — Sheets-only manual approval
+
+Upgrade the same standalone Apps Script project and existing workbook. No new Web App deployment, login, polling, additional database or separate timestamp column. Archive old Web App deployments manually before using V4.7; old immutable deployments are not revoked by a source push. Back up the sheet and private settings first. This source update pauses previous tab versions; do not enable customer tabs before controlled QA.
+
+In Codespaces retain the existing private .clasp.json (rootDir src). With clasp already authorized, create private/setup.json locally (never commit), for example:
+
+```json
+{"spreadsheetId":"YOUR_EXISTING_WORKBOOK_ID","tabs":[{"sheet":"EXACT_TAB_NAME","nameCol":2,"emailCol":4,"eligibilityCol":10,"allowedStatuses":["EXACT_ALLOWED_STATUS"]}]}
+```
+
+The sample column numbers and status are illustrative, not verified mappings. Use actual sheet headers and exact allowed status values. Existing registered optional mappings are retained unless explicitly replaced. To retain the existing template, do not add a template file. For a new template, put the original approved portable JSON in private/template.json. Never put real customer details or email content in Git. Run npm run setup, then open the existing Apps Script editor and run setupSystem and authorize if requested. Alternatively set SBR_SETUP_V47 in Script Properties to the same JSON config. The setup creates/reuses one checkbox and one status/timestamp column per tab, preserves existing history and existing old header, uses one installable edit trigger per workbook, validates explicit allowed status, and leaves all tabs OFF. It does not send mail. Existing old header ส่งอีเมล Discord is recognized; newly created columns use ส่งอีเมลอัตโนมัติ. No automatic column rename.
+
+After setup, run npm run cleanup if you supplied local files: this removes the private helper from current Apps Script source; it does not erase historical versions or local private input files. Restrict script-editor access. Run verifySheetSetup and verify exact template separately. Set SBR_ENABLE_TAB_V47 to a reviewed disposable test tab name, then run enableSheetSending. Only click an individual checkbox containing an address you control and the explicitly allowed status. Verify real receipt, status/time, actor identity, wrong-status rejection and duplicate protection. Run pauseSheetSending after QA; enable a reviewed production tab only when ready. No automatic redirection of recipients, no sending on setup. Re-running setup pauses all tabs again. Existing checked rows are not replayed. The Google event actor may be unavailable; in that case sending fails closed. Retain status history and avoid concurrent sorting or row edits. Do not operate old deployments.
+
+Historical notes below refer to the old Web App workflow; they are superseded by these instructions.
+
+---
+
 # V4.5 — Simplified private deployment and isolated page test
 
 This version removes the redundant WEB_ADMIN_EMAIL and ActiveUser identity checks. The manifest explicitly configures MYSELF / USER_DEPLOYING. The web app MUST be deployed as Me and Only myself; never deploy to domain, anyone or anonymous. Archive any obsolete broadly accessible deployments. The backend uses the effective Google account for approval attribution and fails if it is unavailable; sheet trigger actor verification and per-tab approver lists remain. The normal doGet has no identity check or spreadsheet/file reads. Append ?health=1 to the private /dev URL to test a minimal HTML response without loading the app. It exposes no customer information and sends nothing. If both normal and health pages fail, inspect project/deployment authorization or Google HTML delivery; source changes cannot prove a fix. Existing tabs pause on upgrade again. No Drive scope, no new trigger, no automatic send. Preserve the same Script ID, mappings and history.
