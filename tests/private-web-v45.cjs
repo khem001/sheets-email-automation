@@ -4,9 +4,10 @@ const manifest=JSON.parse(fs.readFileSync(path.join(__dirname,'../src/appsscript
 assert.deepEqual(manifest.webapp,{access:'MYSELF',executeAs:'USER_DEPLOYING'});
 assert.ok(!manifest.oauthScopes.some(s=>s.includes('/drive')));
 const result=new Function('Session','HtmlService','assert',src+String.raw`
+props_=()=>({getProperty:()=>null});
 assert.equal(admin_(),'owner@example.invalid');
-assert.ok(doGet().value.includes('Google Sheets'));
-assert.ok(doGet({parameter:{health:'1'}}).value.includes('Google Sheets'));
+assert.equal(doGet().value,'Manager');
+assert.ok(doGet({parameter:{health:'1'}}).value.includes('SBR V4.8 OK'));
 assert.throws(()=>{Session.getEffectiveUser=()=>({getEmail:()=>''});admin_()});
 return 'Private web checks passed';
 `)({getEffectiveUser:()=>({getEmail:()=> 'OWNER@example.invalid'}),getActiveUser:()=>{throw Error('must not call ActiveUser')}},{createHtmlOutputFromFile:value=>({value,setTitle(){return this}}),createHtmlOutput:value=>({value,setTitle(){return this}})},assert);
