@@ -1,5 +1,5 @@
 /** Private Discord email console. All public endpoints authenticate the installer. */
-function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.12 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
+function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.12.1 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
 function sheetId_(url){const m=String(url).trim().match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)(?:\/|$)/);if(!m)throw Error('Use a Google Sheets link.');return m[1]}
 function getSheet_(id,gid){const ss=SpreadsheetApp.openById(id),sh=ss.getSheets().find(s=>s.getSheetId()===Number(gid));if(!sh)throw Error('Sheet not found.');return sh}
 function headers_(sh){return sh.getLastColumn()?sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(x=>x.trim()):[]}
@@ -81,7 +81,7 @@ function normalizeAllowedStatuses_(values){
 }
 function rowCategory_(row){
  if(row.legacySent||statusCode_(row.status)==='SENT')return 'sent';
- if(!validEmail_(row.email.trim())||row.checked||!['','TEST_SENT','DRY_RUN_OK','DISABLED'].includes(statusCode_(row.status)))return 'review';
+ if(!validEmail_(row.email.trim())||row.checked||!['','RETRY_READY','TEST_SENT','DRY_RUN_OK','DISABLED'].includes(statusCode_(row.status)))return 'review';
  return 'pending';
 }
 function queryOptions_(input){
@@ -154,8 +154,9 @@ function managerState(view,offset,filters){
    }
   }
  }
+ const audits=retryAudits_(),auditIndex=new Map();for(const a of audits){if(!auditIndex.has(a.emailKey))auditIndex.set(a.emailKey,[]);auditIndex.get(a.emailKey).push(a)}
  const summary={total:0,sent:0,pending:0,review:0,duplicate:0,invalid:0};
- for(const row of selectedRows){const key=emailKey_(row.email);row.duplicate=(freq.get(key)||0)>1;row.duplicateDelivery=row.duplicate&&delivered.has(key)&&!row.legacySent&&retryable_(row.status);if(row.duplicateDelivery){row.locked=true;row.category='review'}summary.total++;summary[row.category]++;if(row.duplicate)summary.duplicate++;if(row.invalid)summary.invalid++}
+ for(const row of selectedRows){const key=emailKey_(row.email);const archived=archivedOther_(auditIndex.get(key)||[],row,row.row,row.email);row.duplicate=(freq.get(key)||0)>1||archived;row.duplicateDelivery=((freq.get(key)||0)>1&&delivered.has(key)||archived)&&!row.legacySent&&retryable_(row.status);if(row.duplicateDelivery){row.locked=true;row.category='review'}summary.total++;summary[row.category]++;if(row.duplicate)summary.duplicate++;if(row.invalid)summary.invalid++}
  checkReadTime_(deadline);
  const base={connected:true,tabs:publicTabs,mode:selected.length===1?selected[0].mode:'MULTI',sheet:selected.map(tabLabel_).join(', '),summary,duplicateScope:crossTab?'all':'selected'};
  if(view==='dashboard')return {...base,quota:MailApp.getRemainingDailyQuota(),total:summary.total,charts:dashboardCharts_(selectedRows,selected)};
@@ -201,6 +202,26 @@ function managerApprove(s){
   if(Number(c.localImportVersion)>=48&&!senderReady_())throw Error('Sender not verified.');
   if(needsEligibility_(c)&&!eligibilityAllowed_(c,current.eligibility))throw Error('Customer status is not allowed.');
   sh.getRange(s.row,c.sendCol).setValue(true);SpreadsheetApp.flush();const outcome=sendApprovedRow_(sh,c,s.row,actor,{...current,checked:true});const updated=snapshot_(sh,c,s.row);const row={...updated,eligible:!needsEligibility_(c)||eligibilityAllowed_(c,updated.eligibility),id:c.id,gid:c.gid,sheet:tabLabel_(c),mode:c.mode,noteMapped:!!c.noteCol,package:c.packageCol&&header_(sh,c.packageCol)===c.packageHeader?sh.getRange(s.row,c.packageCol).getDisplayValue():'',invalid:!validEmail_(updated.email.trim())};row.category=rowCategory_(row);row.locked=row.eligible===false||row.legacySent||!retryable_(row.status)||row.checked||row.invalid;return {outcome,row};
+ });
+}
+// Explicit row reset: archive evidence first; never send mail.
+function managerResetDelivery(req){
+ const actor=admin_();return locked_(()=>{
+  const s=req?.snapshot,c=s?tab_(s.id,s.gid):null;
+  if(!c||req.confirmed!==true||!c.approvers.includes(actor)||!senderReady_())throw Error('ยืนยันผู้ส่งและรายการที่จะล้างก่อน');
+  if(s.mode!==c.mode)throw Error('สถานะการเปิดส่งเปลี่ยน กรุณารีเฟรช');
+  const sh=source_(c);if(!Number.isInteger(s.row)||s.row<2||s.row>sh.getLastRow())throw Error('แถวไม่ถูกต้อง');
+  const current=snapshot_(sh,c,s.row);
+  if(!sameSnapshot_(s,current)||current.legacySent||!resettableDelivery_(current.status)||!validEmail_(current.email.trim()))throw Error('สถานะเปลี่ยนหรือไม่สามารถล้างรายการนี้ได้');
+  const box=sh.getRange(s.row,c.sendCol),status=sh.getRange(s.row,c.statusCol),auditId=Utilities.getUuid();
+  const audit={version:1,id:c.id,gid:c.gid,row:s.row,emailKey:emailKey_(current.email),actor,at:stamp_(),status:current.status,checked:current.checked,receipt:status.getNote()||'',reason:'explicit-manual-resend'};
+  const serialized=JSON.stringify(audit);
+  if(Utilities.newBlob(serialized).getBytes().length>7500)throw Error('ประวัติใหญ่เกินกำหนด ยังไม่ล้างสถานะ');
+  props_().setProperty(RETRY_AUDIT_PREFIX+auditId,serialized);
+  box.setValue(false);SpreadsheetApp.flush();
+  status.clearNote();status.setValue(statusValue_('RETRY_READY'));SpreadsheetApp.flush();
+  console.log(JSON.stringify({event:'DELIVERY_RESET',auditId,sheetId:c.gid,row:s.row}));
+  return {outcome:'RETRY_READY'};
  });
 }
 // Explicit recovery only: never clear delivery evidence or send mail.

@@ -1,4 +1,4 @@
-/** SBR Email Automation V4.12 — manual approval, fixed email content from Sheet or web; one shared send engine. */
+/** SBR Email Automation V4.12.1 — manual approval, fixed email content from Sheet or web; one shared send engine. */
 const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมลอัตโนมัติ',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','ON']});
 function props_(){return PropertiesService.getScriptProperties()}
 // The web deployment is explicitly MYSELF / USER_DEPLOYING.
@@ -64,9 +64,21 @@ function gmailAliasPattern_(key){
  const m=key.match(/^([a-z0-9]+)@gmail\.com$/);
  return m?'^\\s*'+m[1].split('').join('\\.*')+'(?:\\+[^@\\s]*)?@(?:gmail\\.com|googlemail\\.com)\\s*$':null;
 }
+// Private archive of explicit resets; other rows remain protected against duplicates.
+const RETRY_AUDIT_PREFIX='DISCORD_RETRY_AUDIT:';
+function retryAudits_(){
+ const all=props_().getProperties();
+ return Object.keys(all).filter(k=>k.startsWith(RETRY_AUDIT_PREFIX)).map(k=>{const v=JSON.parse(all[k]);if(!v||!v.id||!Number.isInteger(v.gid)||!Number.isInteger(v.row)||!v.emailKey)throw Error('Invalid retry audit.');return v});
+}
+function archivedOther_(audits,c,row,email){
+ const key=emailKey_(email);
+ return audits.some(a=>a.emailKey===key&&(a.id!==c.id||a.gid!==c.gid||a.row!==row));
+}
+function resettableDelivery_(s){return ['SENT','REVIEW_REQUIRED','FIRST_SENT','FOLLOWUP_REVIEW'].includes(statusCode_(s))}
 function duplicateDelivery_(c,row,email){
  // Send authority: exact email lookup in every registered tab, including OFF and detached.
  // Do not use cached UI flags or read entire email/status columns into memory.
+ if(archivedOther_(retryAudits_(),c,row,email))return true;
  const normalized=emailKey_(email),pattern=gmailAliasPattern_(normalized),deadline=readDeadline_(),ss=SpreadsheetApp.openById(c.id);
  for(const other of registeredTabs_()){
   checkReadTime_(deadline);
@@ -100,7 +112,7 @@ function source_(c,workbook){
 const SHEET_STATUS_LABELS={DISABLED:'ระบบปิด (DISABLED)',DUPLICATE_DELIVERY:'เคยส่งแล้ว (DUPLICATE_DELIVERY)',INELIGIBLE_STATUS:'สถานะไม่อนุญาต (INELIGIBLE_STATUS)',FIRST_SENT:'ส่งฉบับแรกแล้ว (FIRST_SENT)',FOLLOWUP_SENDING:'กำลังส่งฉบับที่สอง (FOLLOWUP_SENDING)',FOLLOWUP_REVIEW:'ตรวจสอบฉบับที่สอง (FOLLOWUP_REVIEW)'};
 function statusCode_(s){const raw=String(s||'').split(' | ')[0].trim();return Object.keys(SHEET_STATUS_LABELS).find(k=>SHEET_STATUS_LABELS[k]===raw)||raw}
 function statusValue_(code){return (SHEET_STATUS_LABELS[code]||code)+' | '+stamp_()}
-function retryable_(s){return ['','DISABLED','DRY_RUN_OK','TEST_SENT','INVALID_RECIPIENT','INVALID_TEMPLATE','QUOTA_EXHAUSTED','APPROVER_NOT_VERIFIED','ROW_CHANGED','DUPLICATE_DELIVERY','DUPLICATE_CHECK_FAILED','INELIGIBLE_STATUS','SENDER_NOT_VERIFIED'].includes(statusCode_(s))}
+function retryable_(s){return ['','RETRY_READY','DISABLED','DRY_RUN_OK','TEST_SENT','INVALID_RECIPIENT','INVALID_TEMPLATE','QUOTA_EXHAUSTED','APPROVER_NOT_VERIFIED','ROW_CHANGED','DUPLICATE_DELIVERY','DUPLICATE_CHECK_FAILED','INELIGIBLE_STATUS','SENDER_NOT_VERIFIED'].includes(statusCode_(s))}
 function snapshot_(sh,c,row){
  return {row,name:sh.getRange(row,c.nameCol).getDisplayValue(),email:sh.getRange(row,c.emailCol).getDisplayValue(),eligibility:c.eligibilityCol?sh.getRange(row,c.eligibilityCol).getDisplayValue().trim():'',checked:sh.getRange(row,c.sendCol).isChecked()===true,status:sh.getRange(row,c.statusCol).getDisplayValue(),legacySent:!!(c.legacySentCol&&sh.getRange(row,c.legacySentCol).getValue()!=='')};
 }
