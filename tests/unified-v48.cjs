@@ -24,3 +24,22 @@ reset();c.mode='OFF';assert.throws(()=>managerApprove(approval()));values[12]=tr
 assert.deepEqual(normalizeAllowedStatuses_([' allowed ','allowed']),['allowed']);assert.throws(()=>normalizeAllowedStatuses_([]));
 `)(assert,{log:()=>{}});
 console.log('V4.8 unified mock delivery, eligibility, sender, UI and duplicate checks passed.');
+
+new Function('assert',src+String.raw`
+let account='owner@example.invalid',quota=5,triggerOk=true,sourceOk=true,templateOk=true;
+const store={};const p={getProperty:k=>store[k]||null,setProperty:(k,v)=>{store[k]=v}};
+const Session={getEffectiveUser:()=>({getEmail:()=>account})},MailApp={getRemainingDailyQuota:()=>quota};
+const c={gid:7,sheet:'QA',mode:'OFF',eligibilityCol:10,allowedStatuses:['allowed']};
+props_=()=>p;tabs_=()=>[c];locked_=f=>f();saveTab_=v=>Object.assign(c,v);
+source_=()=>{if(!sourceOk)throw Error('mapping')};message_=()=>{if(!templateOk)throw Error('template');return {subject:'Demo',body:'Demo'}};triggerReady_=()=>triggerOk;
+assert.throws(()=>managerSetMode('ON',7));
+assert.throws(()=>managerPinSender('different@example.invalid'));
+assert.equal(managerPinSender(account),true);assert.equal(senderReady_(),true);
+quota=0;assert.throws(()=>managerSetMode('ON',7));quota=5;
+triggerOk=false;assert.throws(()=>managerSetMode('ON',7));triggerOk=true;
+sourceOk=false;assert.throws(()=>managerSetMode('ON',7));sourceOk=true;
+templateOk=false;assert.throws(()=>managerSetMode('ON',7));templateOk=true;
+assert.equal(managerSetMode('ON',7),'ON');assert.throws(()=>managerPinSender(account));assert.equal(managerSetMode('OFF',7),'OFF');
+account='different@example.invalid';assert.equal(senderReady_(),false);assert.throws(()=>admin_());
+`)(assert);
+console.log('V4.8 sender pin and enable readiness checks passed.');
