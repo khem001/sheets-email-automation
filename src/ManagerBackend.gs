@@ -189,7 +189,7 @@ function managerSaveMessage(m){
 }
 function managerSetMode(mode,gid){
  admin_();return locked_(()=>{const tabs=tabs_(),c=tabs.find(c=>c.gid===Number(gid));if(!c)throw Error('Select a configured tab.');if(!SEA.modes.includes(mode))throw Error('Invalid mode.');
-  if(mode!=='OFF'){if(c.legacyUpgrade)throw Error('Reconnect tab after upgrading.');if(!eligibilityReady_(c))throw Error('Configure allowed customer statuses first.');if(!senderReady_())throw Error('Confirm the sender account first.');source_(c);compose_(message_());if(!triggerReady_(c))throw Error('Reconnect to restore the single edit trigger.');}
+  if(mode!=='OFF'){if(c.legacyUpgrade)throw Error('Reconnect tab after upgrading.');if(!eligibilityReady_(c))throw Error('Configure allowed customer statuses first.');if(!senderReady_())throw Error('Confirm the sender account first.');source_(c);compose_(message_());if(!triggerReady_(c))throw Error('Reconnect to restore the single edit trigger.');if(MailApp.getRemainingDailyQuota()<1)throw Error('Daily mail quota is exhausted.');}
   saveTab_({...c,mode});return mode;
  });
 }
