@@ -131,10 +131,8 @@ function managerState(view,offset,filters){
  if(!selected.length)throw Error('Tab selection changed. Choose a configured tab.');
  const selectedRows=[],packages=new Set(),freq=new Map(),delivered=new Set(),warnings=[];
  const deadline=readDeadline_(),ss=SpreadsheetApp.openById(tabs[0].id),f=queryOptions_(filters);
- // Ordinary selected-tab views do not load any other tab's customer rows.
- // Explicit cross-tab duplicate/review filters read only email/status evidence
- // from other tabs. An all-tab view necessarily reads all selected tabs.
- const crossTab=target==='all'||['duplicate','review'].includes(f.status);
+ // For consistent dashboard and recipient totals, selected-tab views read only email/status evidence from other registered tabs.
+ const crossTab=true;
  const track=(key,terminal)=>{if(!validEmail_(key))return;freq.set(key,(freq.get(key)||0)+1);if(terminal)delivered.add(key)};
  for(const c of selected){
   checkReadTime_(deadline);const sh=source_(c,ss),readPackage=view==='recipients';
