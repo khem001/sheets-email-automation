@@ -224,9 +224,15 @@ function gmailDiagnostic_(stage,error,raw){
  const safe=String(error?.message||error||'Unknown error').replace(/[\w.+-]+@[\w.-]+/g,'[email]').replace(/Bearer\s+\S+/gi,'Bearer [redacted]').replace(/[A-Za-z0-9+/_=-]{48,}/g,'[redacted]').replace(/[\r\n]+/g,' ').slice(0,350);
  console.log(JSON.stringify({event:'GMAIL_DIAGNOSTIC',stage,transport:raw?(raw.length>GMAIL_RAW_JSON_LIMIT?'media':'raw-json'):undefined,encodedLength:raw?.length,reason:safe}));return safe;
 }
+// Run from the Apps Script editor as the deployment owner. No email is sent.
 function checkGmailService(){
- admin_();assertSequenceService_();
- try{const p=Gmail.Users.getProfile('me');if(!p?.emailAddress)throw Error('Gmail profile unavailable.');return 'Gmail API read access OK';}
+ admin_();
+ ScriptApp.requireScopes(ScriptApp.AuthMode.FULL,[
+  'https://www.googleapis.com/auth/gmail.send',
+  'https://www.googleapis.com/auth/gmail.metadata'
+ ]);
+ assertSequenceService_();
+ try{const p=Gmail.Users.getProfile('me');if(!p?.emailAddress)throw Error('Gmail profile unavailable.');const result='Gmail send + metadata authorization OK';console.log(result);return result;}
  catch(e){throw Error('Gmail API: '+gmailDiagnostic_('profile',e));}
 }
 function sequenceReceipt_(status){
