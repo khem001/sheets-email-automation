@@ -1,0 +1,20 @@
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const src=['Code.gs','ManagerBackend.gs','PrivateMail.gs','SheetsSetup.gs'].map(n=>fs.readFileSync('src/'+n,'utf8')).join('\n');
+const html=fs.readFileSync('src/Manager.html','utf8');new Function(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
+new Function('assert',src+String.raw`
+const store={},p={getProperty:k=>store[k]||null,getProperties:()=>({...store}),setProperty:(k,v)=>{store[k]=v}};
+const Utilities={newBlob:v=>({getBytes:()=>({length:v.length})})};
+props_=()=>p;admin_=()=> 'owner@example.invalid';locked_=f=>f();source_=()=>{};
+const mk=(id,uid,handler=SEA.handler)=>({getHandlerFunction:()=>handler,getTriggerSourceId:()=>id,getEventType:()=> 'EDIT',getUniqueId:()=>uid});
+let ts=[mk('A','a'),mk('B','b'),mk('C','orphan'),mk('C','unrelated','otherHandler')],serial=0;
+const ScriptApp={EventType:{ON_EDIT:'EDIT'},getProjectTriggers:()=>ts.slice(),deleteTrigger:t=>{ts=ts.filter(x=>x!==t)},newTrigger:()=>({forSpreadsheet:id=>({onEdit:()=>({create:()=>{const t=mk(id,'new-'+(++serial));ts.push(t);return t}})})})};
+saveTab_({id:'A',gid:1,sheet:'A1',uid:'a',mode:'ON'});saveTab_({id:'A',gid:2,sheet:'A2',uid:'a',mode:'ON'});saveTab_({id:'B',gid:1,sheet:'B1',uid:'b',mode:'ON'});
+assert.equal(managerDetach({scope:'tab',id:'A',gid:1}).remaining,1);assert.equal(tab_('A',1),null);assert.equal(registeredTab_('A',1).detached,true);assert.equal(workbookTriggers_('A').length,1);
+assert.equal(managerDetach({scope:'workbook',id:'A'}).remaining,0);assert.equal(workbookTriggers_('A').length,0);assert.equal(tab_('B',1).mode,'ON');assert.equal(registeredTabs_().length,3);
+assert.equal(managerRestoreTrigger('B',true),true);assert.equal(tab_('B',1).mode,'OFF');assert.equal(tab_('B',1).uid,'new-1');assert.equal(tab_('B',1).triggerVersion,412);assert.equal(workbookTriggers_('B').length,1);
+assert.equal(managerCleanTriggers().removed,1);assert.equal(ts.some(t=>t.getUniqueId()==='unrelated'),true);
+assert.equal(managerDisconnect('B'),true);assert.equal(workbookTriggers_('B').length,0);assert.equal(tab_('B',1).uid,'');
+assert.equal(managerDetach({scope:'workbook',id:'B'}).detached,1);assert.equal(tabs_().length,0);assert.equal(registeredTabs_().length,3);
+saveTab_({...registeredTab_('A',1),detached:false,mode:'OFF',uid:'reconnected'});assert.equal(tabs_().length,1);assert.equal(tab_('A',1).mode,'OFF');
+`)(assert);
+console.log('V4.12 detach, retained history, scoped trigger upgrade and cleanup checks passed.');

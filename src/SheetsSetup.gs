@@ -15,7 +15,7 @@ function sbrSetupPlan_(config){
   names.add(t.sheet);
   const sh=ss.getSheets().find(s=>s.getName()===t.sheet);
   if(!sh)throw Error('Configured tab not found.');
-  const h=headers_(sh),old=tab_(ss.getId(),sh.getSheetId());
+  const h=headers_(sh),old=registeredTab_(ss.getId(),sh.getSheetId());
   const col=(value,label)=>{const n=Number(value);if(!Number.isInteger(n)||n<1||n>h.length||!h[n-1])throw Error('Invalid '+label+' column.');return n};
   const n=col(t.nameCol||(old&&old.nameCol),'name'),e=col(t.emailCol||(old&&old.emailCol),'email'),s=t.eligibilityCol?col(t.eligibilityCol,'customer status'):0;
   const p=props_(),record=p.getProperty('DISCORD_MAP:'+ss.getId()+':'+sh.getSheetId()),pair=record?JSON.parse(record):findPair_(h);

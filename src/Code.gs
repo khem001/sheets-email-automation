@@ -18,12 +18,15 @@ function config_(){const raw=props_().getProperty(SEA.config);return raw?JSON.pa
 const TAB_PREFIX='DISCORD_TAB_V33:';
 // Old mode settings never enable actual sending after upgrade.
 function manualConfig_(c){const {testTo,...rest}=c;return {...rest,mode:c.mode==='ON'?'ON':'OFF'}}
-function tabs_(){
+function registeredTabs_(){
  const p=props_(),all=p.getProperties();
- const tabs=Object.keys(all).filter(k=>k.startsWith(TAB_PREFIX)).map(k=>{const c=JSON.parse(all[k]);return manualConfig_({...c,mode:c.localImportVersion===49&&c.deliveryVersion===411?c.mode:'OFF'})});
+ const tabs=Object.keys(all).filter(k=>k.startsWith(TAB_PREFIX)).map(k=>{const c=JSON.parse(all[k]);return manualConfig_({...c,mode:!c.detached&&c.localImportVersion===49&&c.deliveryVersion===411?c.mode:'OFF'})});
  if(tabs.length)return tabs.sort((a,b)=>String(a.sheet).localeCompare(String(b.sheet),'th',{numeric:true}));
  const old=config_();return old?[manualConfig_({...old,mode:'OFF',legacyUpgrade:true})]:[];
 }
+// Detached mappings retain source delivery evidence but never appear as sendable tabs.
+function tabs_(){return registeredTabs_().filter(c=>!c.detached)}
+function registeredTab_(id,gid){return registeredTabs_().find(c=>c.id===id&&c.gid===Number(gid))||null}
 // A GID is only unique inside its own workbook. Numeric legacy callers are accepted only when unambiguous.
 function tabKey_(c){return c.id?String(c.id)+':'+String(c.gid):String(c.gid)}
 function selectTab_(tabs,key){
@@ -62,10 +65,10 @@ function gmailAliasPattern_(key){
  return m?'^\\s*'+m[1].split('').join('\\.*')+'(?:\\+[^@\\s]*)?@(?:gmail\\.com|googlemail\\.com)\\s*$':null;
 }
 function duplicateDelivery_(c,row,email){
- // Send authority: exact email lookup in every registered tab, including OFF.
+ // Send authority: exact email lookup in every registered tab, including OFF and detached.
  // Do not use cached UI flags or read entire email/status columns into memory.
  const normalized=emailKey_(email),pattern=gmailAliasPattern_(normalized),deadline=readDeadline_(),ss=SpreadsheetApp.openById(c.id);
- for(const other of tabs_()){
+ for(const other of registeredTabs_()){
   checkReadTime_(deadline);
   const sh=source_(other,ss),n=Math.max(0,sh.getLastRow()-1);
   if(!n)continue;

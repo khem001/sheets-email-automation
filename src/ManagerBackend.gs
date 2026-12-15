@@ -47,6 +47,7 @@ function managerConnect(req){
   if(new Set([n,e,pair.sendCol,pair.statusCol]).size!==4||[n,e].includes(pair.legacySentCol))throw Error('Columns overlap.');
   if(pkg&&[n,e,pair.sendCol,pair.statusCol,pair.legacySentCol].includes(pkg))throw Error('Package column overlaps.');
   const used=[n,e,pkg,pair.sendCol,pair.statusCol,pair.legacySentCol,...['note','nickname','phone','purchase'].map(k=>extras[k+'Col'])].filter(Boolean);if(new Set(used).size!==used.length)throw Error('Mapped columns overlap.');
+  const prior=registeredTab_(id,gid);if(prior?.detached&&(n!==prior.nameCol||e!==prior.emailCol||h[e-1]!==prior.emailHeader))throw Error('Reconnect using the original name/email columns to preserve delivery history.');
   const old=tab_(id,gid),approvers=[...new Set([actor,...String(p.getProperty('APPROVER_EMAILS')||'').split(',').map(x=>x.trim().toLowerCase()).filter(validEmail_)])];
   // Pause before touching spreadsheet or triggers; partial setup remains OFF.
   p.setProperty('MODE','OFF');if(old)saveTab_({...old,mode:'OFF'});
@@ -55,7 +56,7 @@ function managerConnect(req){
    if(!sh.getRange(1,pair.sendCol,Math.max(1,sh.getLastRow()),2).isBlank())throw Error('Destination no longer empty.');
    sh.getRange(1,pair.sendCol,1,2).setValues([[SEA.sendHeader,SEA.statusHeader]]).setBackground('#6941c6').setFontColor('#ffffff').setFontWeight('bold');
   }
-  const c={...extras,workbookName:sh.getParent().getName(),eligibilityCol,eligibilityHeader:eligibilityCol?h[eligibilityCol-1]:'',allowedStatuses,id,gid,sheet:sh.getName(),nameCol:n,emailCol:e,nameHeader:h[n-1],emailHeader:h[e-1],packageCol:pkg,packageHeader:pkg?h[pkg-1]:'',sendCol:pair.sendCol,statusCol:pair.statusCol,sendHeader:header_(sh,pair.sendCol),statusHeader:header_(sh,pair.statusCol),legacySentCol:pair.legacySentCol||0,approvers,mode:'OFF',uid:''};
+  const c={...extras,workbookName:sh.getParent().getName(),eligibilityCol,eligibilityHeader:eligibilityCol?h[eligibilityCol-1]:'',allowedStatuses,id,gid,sheet:sh.getName(),nameCol:n,emailCol:e,nameHeader:h[n-1],emailHeader:h[e-1],packageCol:pkg,packageHeader:pkg?h[pkg-1]:'',sendCol:pair.sendCol,statusCol:pair.statusCol,sendHeader:header_(sh,pair.sendCol),statusHeader:header_(sh,pair.statusCol),legacySentCol:pair.legacySentCol||0,approvers,mode:'OFF',uid:'',detached:false,triggerVersion:412};
   p.setProperty(recordKey,JSON.stringify({sendCol:c.sendCol,statusCol:c.statusCol,sendHeader:c.sendHeader,statusHeader:c.statusHeader,legacySentCol:c.legacySentCol}));
   if(sh.getMaxRows()<2)sh.insertRowsAfter(1,1);
   sh.getRange(2,c.sendCol,sh.getMaxRows()-1,1).setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().setAllowInvalid(false).build());
@@ -65,7 +66,7 @@ function managerConnect(req){
   SpreadsheetApp.flush();
   // Exactly one installable edit trigger per workbook; never delete another workbook's trigger.
   c.uid=ensureWorkbookTrigger_(id);
-  for(const other of tabs_()){if(other.id===id&&other.gid!==gid&&other.uid!==c.uid)saveTab_({...other,uid:c.uid,mode:'OFF'});}
+  for(const other of tabs_()){if(other.id===id&&other.gid!==gid&&other.uid!==c.uid)saveTab_({...other,uid:c.uid,mode:'OFF',triggerVersion:412});}
   saveTab_(c);
   return {created:fresh,legacy:!!c.legacySentCol,mode:c.mode,sendCol:c.sendCol,statusCol:c.statusCol};
  });
@@ -120,7 +121,7 @@ function publicTab_(c){return {id:c.id,gid:c.gid,sheet:c.sheet,label:tabLabel_(c
 function managerState(view,offset,filters){
  admin_();const tabs=tabs_(),publicTabs=tabs.map(publicTab_);
  if(view==='editor')return managerEditorState_();
- if(view==='settings'||view==='sheets')return {connected:!!tabs.length,tabs:publicTabs,connection:publicTabs[0]||null,mode:'OFF',...(view==='settings'?{readiness:readiness_()}: {})};
+ if(view==='settings'||view==='sheets')return {connected:!!tabs.length,tabs:publicTabs,detached:registeredTabs_().filter(c=>c.detached).map(publicTab_),connection:publicTabs[0]||null,mode:'OFF',...(view==='settings'?{readiness:readiness_()}: {})};
  if(!tabs.length)return {connected:false,tabs:[]};
  if(!['dashboard','recipients'].includes(view))throw Error('Unknown view.');
  const target=String(filters?.tab??'all'),selected=target==='all'?tabs:[selectTab_(tabs,target)].filter(Boolean);
@@ -139,9 +140,10 @@ function managerState(view,offset,filters){
   for(const row of idx.rows){selectedRows.push(row);track(emailKey_(row.email),row.legacySent||!retryable_(row.status))}
   idx.packages.forEach(p=>packages.add(p));if(idx.packageOverflow)warnings.push('packageOverflow');
  }
- if(crossTab&&target!=='all'){
+ if(crossTab&&selectedRows.length){
   const wanted=new Set(selectedRows.map(r=>emailKey_(r.email)).filter(validEmail_));
-  for(const c of tabs.filter(t=>!selected.includes(t))){
+  const selectedKeys=new Set(selected.map(tabKey_));
+  for(const c of registeredTabs_().filter(t=>!selectedKeys.has(tabKey_(t)))){
    checkReadTime_(deadline);const sh=source_(c,book(c)),count=Math.max(0,sh.getLastRow()-1);
    for(let start=0;start<count;start+=2000){
     checkReadTime_(deadline);const n=Math.min(2000,count-start),read=col=>sh.getRange(start+2,col,n,1).getDisplayValues().flat();
@@ -212,13 +214,40 @@ function managerResetPendingCheckbox(s){
  });
 }
 function managerPauseAll(){admin_();return locked_(()=>{for(const c of tabs_())saveTab_({...c,mode:'OFF'});return true})}
-function managerDisconnect(){admin_();return locked_(()=>{for(const c of tabs_())saveTab_({...c,mode:'OFF',uid:''});ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()===SEA.handler).forEach(t=>ScriptApp.deleteTrigger(t));props_().setProperty('MODE','OFF');return true})}
+// Detach registrations without deleting any sheet, status, receipt or template.
+function managerDetach(req){
+ admin_();return locked_(()=>{
+  if(!req||!['tab','workbook'].includes(req.scope)||typeof req.id!=='string')throw Error('Select a connected sheet.');
+  const active=tabs_(),selected=active.filter(c=>c.id===req.id&&(req.scope==='workbook'||c.gid===Number(req.gid)));
+  if(!selected.length)throw Error('Connection changed. Refresh.');
+  for(const c of selected)saveTab_({...c,mode:'OFF',uid:'',detached:true});
+  const remaining=tabs_().filter(c=>c.id===req.id);
+  if(!remaining.length)workbookTriggers_(req.id).forEach(t=>ScriptApp.deleteTrigger(t));
+  return {detached:selected.length,remaining:remaining.length};
+ });
+}
+function managedTriggers_(){return ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()===SEA.handler&&t.getEventType()===ScriptApp.EventType.ON_EDIT)}
+function managerDisconnect(id){
+ admin_();return locked_(()=>{
+  const scope=id==null||id==='all'?'all':String(id),all=tabs_(),selected=scope==='all'?all:all.filter(c=>c.id===scope);
+  if(scope!=='all'&&!selected.length)throw Error('Connection changed. Refresh.');
+  for(const c of selected)saveTab_({...c,mode:'OFF',uid:''});
+  managedTriggers_().filter(t=>scope==='all'||t.getTriggerSourceId()===scope).forEach(t=>ScriptApp.deleteTrigger(t));
+  props_().setProperty('MODE','OFF');return true;
+ });
+}
+function managerCleanTriggers(){
+ admin_();return locked_(()=>{
+  const active=tabs_(),keep=new Set(active.map(c=>c.id)),orphan=managedTriggers_().filter(t=>!keep.has(t.getTriggerSourceId()));
+  orphan.forEach(t=>ScriptApp.deleteTrigger(t));return {removed:orphan.length};
+ });
+}
 
 function workbookTriggers_(id){
  return ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()===SEA.handler&&t.getTriggerSourceId()===id&&t.getEventType()===ScriptApp.EventType.ON_EDIT);
 }
-function ensureWorkbookTrigger_(id){
- const ts=workbookTriggers_(id),one=ts[0]||ScriptApp.newTrigger(SEA.handler).forSpreadsheet(id).onEdit().create(),uid=one.getUniqueId();
+function ensureWorkbookTrigger_(id,replace=false){
+ const ts=workbookTriggers_(id),one=(!replace&&ts[0])||ScriptApp.newTrigger(SEA.handler).forSpreadsheet(id).onEdit().create(),uid=one.getUniqueId();
  ts.filter(t=>t.getUniqueId()!==uid).forEach(t=>ScriptApp.deleteTrigger(t));return uid;
 }
 function triggerReady_(c){
@@ -232,9 +261,10 @@ function readiness_(){
   let sourceReady=false,triggerReady=false;
   try{source_(c);sourceReady=true}catch(_){}
   try{triggerReady=triggerReady_(c)}catch(_){}
-  return {id:c.id,gid:c.gid,sheet:c.sheet,sourceReady,triggerReady,eligibilityReady:!needsEligibility_(c)||eligibilityReady_(c)};
+  return {id:c.id,gid:c.gid,sheet:c.sheet,sourceReady,triggerReady,triggerVersion:c.triggerVersion||0,eligibilityReady:!needsEligibility_(c)||eligibilityReady_(c)};
  });
- return {account,expected,senderReady:senderReady_(),templateReady,quota:MailApp.getRemainingDailyQuota(),tabs};
+ const activeIds=new Set(tabs.map(c=>c.id)),managed=managedTriggers_();
+ return {account,expected,senderReady:senderReady_(),templateReady,quota:MailApp.getRemainingDailyQuota(),tabs,triggerCount:managed.length,orphanCount:managed.filter(t=>!activeIds.has(t.getTriggerSourceId())).length};
 }
 function managerPinSender(expected){
  const actor=admin_();
@@ -269,15 +299,16 @@ function managerSaveAutomation(gid,allowed,enable){
  });
  return enable?managerSetMode('ON',current):'OFF';
 }
-function managerRestoreTrigger(){
+function managerRestoreTrigger(id,replace=false){
  admin_();return locked_(()=>{
-  const tabs=tabs_();if(!tabs.length)throw Error('Connect a sheet first.');
-  // Pause every registered tab before validation or trigger changes; failure remains OFF.
+  const scope=id==null||id==='all'?'all':String(id),all=tabs_(),tabs=scope==='all'?all:all.filter(c=>c.id===scope);
+  if(!tabs.length)throw Error('Connect a sheet first.');
+  // Pause affected tabs only. Create replacement before removing old triggers.
   for(const c of tabs)saveTab_({...c,mode:'OFF'});
   for(const c of tabs)source_(c);
   const ids=new Map();
-  for(const c of tabs)if(!ids.has(c.id))ids.set(c.id,ensureWorkbookTrigger_(c.id));
-  for(const c of tabs)saveTab_({...c,mode:'OFF',uid:ids.get(c.id)});
+  for(const c of tabs)if(!ids.has(c.id))ids.set(c.id,ensureWorkbookTrigger_(c.id,replace===true));
+  for(const c of tabs)saveTab_({...c,mode:'OFF',uid:ids.get(c.id),triggerVersion:412});
   return true;
  });
 }
