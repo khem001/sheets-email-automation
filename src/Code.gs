@@ -199,6 +199,24 @@ function gmailRaw_(msg,email,sender,parentId){
  const raw='From: '+sender+'\r\nTo: '+email+'\r\nSubject: '+mimeWords_((parentId?'Re: ':'')+msg.subject)+'\r\nMIME-Version: 1.0\r\n'+(parentId?'In-Reply-To: '+parentId+'\r\nReferences: '+parentId+'\r\n':'')+body+'\r\n';
  return Utilities.base64EncodeWebSafe(Utilities.newBlob(raw).getBytes());
 }
+const GMAIL_RAW_JSON_LIMIT=4*1024*1024;
+function gmailSendTransport_(raw,threadId){
+ const resource=threadId?{threadId}:{};
+ if(raw.length>GMAIL_RAW_JSON_LIMIT){
+  const blob=Utilities.newBlob(Utilities.base64DecodeWebSafe(raw),'message/rfc822','message.eml');
+  return Gmail.Users.Messages.send(resource,'me',blob);
+ }
+ return Gmail.Users.Messages.send({...resource,raw},'me');
+}
+function gmailDiagnostic_(stage,error,raw){
+ const safe=String(error?.message||error||'Unknown error').replace(/[\w.+-]+@[\w.-]+/g,'[email]').replace(/Bearer\s+\S+/gi,'Bearer [redacted]').replace(/[A-Za-z0-9+/_=-]{48,}/g,'[redacted]').replace(/[\r\n]+/g,' ').slice(0,350);
+ console.log(JSON.stringify({event:'GMAIL_DIAGNOSTIC',stage,transport:raw?(raw.length>GMAIL_RAW_JSON_LIMIT?'media':'raw-json'):undefined,encodedLength:raw?.length,reason:safe}));return safe;
+}
+function checkGmailService(){
+ admin_();assertSequenceService_();
+ try{const p=Gmail.Users.getProfile('me');if(!p?.emailAddress)throw Error('Gmail profile unavailable.');return 'Gmail API read access OK';}
+ catch(e){throw Error('Gmail API: '+gmailDiagnostic_('profile',e));}
+}
 function sequenceReceipt_(status){
  let r;try{r=JSON.parse(status.getNote()||'null')}catch(_){throw Error('Invalid first-message receipt. Review in Gmail.')}
  if(!r||r.version!==1||!r.id||!r.threadId||!r.email||!r.sender||!r.templateHash||r.replyId)throw Error('First-message receipt missing or completed. Review in Gmail.');
@@ -207,13 +225,13 @@ function sequenceReceipt_(status){
 function sequenceRecord_(status,code){status.setValue(statusValue_(code));SpreadsheetApp.flush()}
 function sequenceReview_(status,code){try{sequenceRecord_(status,code)}catch(_){}}
 function startSequence_(sh,c,row,email,m,raw){
- const status=sh.getRange(row,c.statusCol),sender=admin_();let r;
+ const status=sh.getRange(row,c.statusCol),sender=admin_();let r,stage='first-send';
  try{
-  const sent=Gmail.Users.Messages.send({raw},'me');
+  const sent=gmailSendTransport_(raw);
   if(!sent||!sent.id||!sent.threadId)throw Error('Gmail receipt unavailable.');
   r={version:1,id:String(sent.id),threadId:String(sent.threadId),email,sender,templateHash:m.hash,workbook:c.id,gid:c.gid,row,firstAt:stamp_()};
-  status.setNote(JSON.stringify(r));sequenceRecord_(status,'FIRST_SENT');
- }catch(_){sequenceReview_(status,'REVIEW_REQUIRED');throw Error('ผลการส่งฉบับแรกไม่แน่นอน ตรวจสอบ Gmail ก่อน ห้ามส่งซ้ำ');}
+  stage='first-receipt-write';status.setNote(JSON.stringify(r));sequenceRecord_(status,'FIRST_SENT');
+ }catch(e){const reason=gmailDiagnostic_(stage,e,raw);sequenceReview_(status,'REVIEW_REQUIRED');throw Error('ผลการส่งฉบับแรกไม่แน่นอน ตรวจสอบ Gmail ก่อน ห้ามส่งซ้ำ · '+stage+': '+reason);}
  return finishSequence_(sh,c,row,m,r);
 }
 function finishSequence_(sh,c,row,m,r){
@@ -229,12 +247,12 @@ function finishSequence_(sh,c,row,m,r){
   const id=get('Message-ID'),to=get('To').replace(/^.*<([^<>]+)>$/,'$1').trim();
   if(parent.id!==r.id||parent.threadId!==r.threadId||!(parent.labelIds||[]).includes('SENT')||to.toLowerCase()!==r.email.toLowerCase()||!safeRfcId_(id))throw Error('First-message verification failed.');
   raw=gmailRaw_({subject:m.subject,body:m.followup.body,htmlBody:m.followup.htmlBody},r.email,r.sender,id);
- }catch(_){return 'FIRST_SENT'}
+ }catch(e){gmailDiagnostic_('followup-prepare',e);return 'FIRST_SENT'}
  if(!sameSnapshot_(before,snapshot_(sh,c,row)))throw Error('ข้อมูลลูกค้าเปลี่ยน ตรวจสอบก่อนส่งต่อ');
- sequenceRecord_(status,'FOLLOWUP_SENDING');
+ sequenceRecord_(status,'FOLLOWUP_SENDING');let stage='followup-send';
  try{
-  const reply=Gmail.Users.Messages.send({raw,threadId:r.threadId},'me');
+  const reply=gmailSendTransport_(raw,r.threadId);
   if(!reply||!reply.id||reply.threadId!==r.threadId)throw Error('Reply thread not confirmed.');
-  status.setNote(JSON.stringify({...r,replyId:String(reply.id),replyAt:stamp_()}));sequenceRecord_(status,'SENT');return 'SENT';
- }catch(_){sequenceReview_(status,'FOLLOWUP_REVIEW');throw Error('ฉบับแรกส่งแล้ว แต่ผลการส่งฉบับที่สองไม่แน่นอน ตรวจสอบ Gmail ห้ามส่งซ้ำ');}
+  stage='followup-receipt-write';status.setNote(JSON.stringify({...r,replyId:String(reply.id),replyAt:stamp_()}));sequenceRecord_(status,'SENT');return 'SENT';
+ }catch(e){const reason=gmailDiagnostic_(stage,e,raw);sequenceReview_(status,'FOLLOWUP_REVIEW');throw Error('ฉบับแรกส่งแล้ว แต่ผลการส่งฉบับที่สองไม่แน่นอน ตรวจสอบ Gmail ห้ามส่งซ้ำ · '+stage+': '+reason);}
 }
