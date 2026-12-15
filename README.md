@@ -1,3 +1,15 @@
+# V4.8 Unified — private Web App and Sheets
+
+Use the same authorized sender account, same existing Apps Script ID, GitHub repository and workbook. No new project, login, polling or database. Restore full Web App. One send engine, one installable edit trigger, single-row explicit approval from either UI or Sheets. Both enforce exact allowed customer status, sender identity and cross-tab duplicate checks. Older configurations read OFF until reviewed. Existing columns and historical status/timestamps are retained. New checkbox header: ส่งอีเมลอัตโนมัติ. Existing recognized header is reused without rename. 
+
+**Upgrade:** Pause all existing tabs and archive obsolete deployments other than the intended private deployment before pushing. Back up current source and private configuration. In Codespaces use this branch with existing ignored .clasp.json and clasp authorization under the approved account. Run npm test, then npm run setup (runs tests and clasp push). This updates HEAD only; in Apps Script edit the intended deployment to a new version with Execute as me / Only myself; retain URL. Test /dev or ?health=1; verify Brave has only the authorized account. No external or domain-wide deployment. Old immutable deployments may still be active unless explicitly archived.
+
+In Google Sheets page choose a tab, map customer status and enter exact allowed statuses one per line. Existing mapping and history are reused; reconnect starts OFF. Optional setupSystem uses SBR_SETUP_V48 JSON in private Script Properties (same schema as previous, also reads V47 config); no private input embedded in source. Do not upload credentials or company template in code. In Email Editor retain existing approved template or import private portable JSON from device; verify original. Settings shows execution account, confirm sender explicitly, readiness, quota, per-tab OFF/ON. Choose only disposable controlled test tab first. Test one address through Sheets and a different controlled address through Web App, rejection of wrong status, and duplicates across channels. Pause afterward; enable actual tabs only following real QA. Do not sort or edit recipient identity during sending. Do not run old deployments or other sender triggers concurrently. Google may withhold sheet editor identity; such edits fail closed. No real mail sent or deployment changed by repository update.
+
+Prior instructions below are historical; V4.8 supersedes V4.7's Sheets-only and local source-payload setup instructions.
+
+---
+
 # V4.7 — Sheets-only manual approval
 
 Upgrade the same standalone Apps Script project and existing workbook. No new Web App deployment, login, polling, additional database or separate timestamp column. Archive old Web App deployments manually before using V4.7; old immutable deployments are not revoked by a source push. Back up the sheet and private settings first. This source update pauses previous tab versions; do not enable customer tabs before controlled QA.
