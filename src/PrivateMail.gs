@@ -88,6 +88,18 @@ function portableFromSaved_(m){
 function currentPortable_(){
  const cfg=privateMailConfig_();return cfg?portableFromSaved_(privateMailRead_(cfg)):plainPortableMail_(message_(),[]);
 }
+// Replace HTML without rebuilding its formatting or losing already saved attachments.
+// Only retain inline assets actually referenced by the replacement document.
+function managerSaveHtmlTemplate(input){
+ admin_();return locked_(()=>{
+  assertMailPaused_();
+  if(!input||typeof input.subject!=='string'||typeof input.body!=='string'||typeof input.htmlBody!=='string')throw Error('Invalid HTML template.');
+  const cfg=privateMailConfig_(),old=cfg?portableFromSaved_(privateMailRead_(cfg)):null;
+  const assets=(old?old.assets:[]).filter(x=>x.kind==='attachment'||input.htmlBody.includes('cid:'+x.cid));
+  const m={version:1,subject:input.subject,body:input.body,htmlBody:input.htmlBody,assets};
+  return saveDriveMail_(JSON.stringify(m));
+ });
+}
 function managerAddMailAttachments(files){
  admin_();return locked_(()=>{
   assertMailPaused_();if(!Array.isArray(files)||!files.length||files.length>20)throw Error('Select 1–20 files.');
