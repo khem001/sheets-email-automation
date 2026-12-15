@@ -1,0 +1,24 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const src=['Code.gs','ManagerBackend.gs','PrivateMail.gs','SheetsSetup.gs'].map(n=>fs.readFileSync(path.join(__dirname,'../src',n),'utf8')).join('\n');
+const html=fs.readFileSync(path.join(__dirname,'../src/Manager.html'),'utf8');
+const js=html.match(/<script>([\s\S]*?)<\/script>/)[1];new Function(js);
+const ids=[...html.slice(0,html.indexOf('<script>')).matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);
+assert.equal(new Set(ids).size,ids.length);for(const m of js.matchAll(/\$\('([^']+)'\)/g))assert.ok(ids.includes(m[1]));
+assert.ok(!/function initial\(|state=initial|OFFLINE DEMO|example\.invalid|modalViews/.test(html));
+assert.ok(js.includes("show('dashboard')"));assert.ok(!js.slice(js.indexOf('function show(k)'),js.indexOf('function filters()')).includes('showModal'));
+new Function('assert',src+String.raw`
+const Utilities={formatDate:()=> '2026-12-15'};
+const sent={gid:1,status:'SENT | 2026-12-14 09:00:00',category:'sent'},legacy={gid:2,status:'',legacySent:true,category:'sent'},pending={gid:1,status:'',category:'pending'},review={gid:2,status:'REVIEW_REQUIRED',category:'review'};
+const charts=dashboardCharts_([sent,legacy,pending,review],[{gid:1,sheet:'07'},{gid:2,sheet:'08'}]);
+assert.deepEqual(charts.daily,{'2026-12-14':1});assert.equal(charts.undated,1);assert.equal(charts.today,'2026-12-15');assert.deepEqual(charts.byTab,[{gid:1,sheet:'07',total:2,sent:1,pending:1,review:0},{gid:2,sheet:'08',total:2,sent:1,pending:0,review:1}]);
+assert.equal(needsEligibility_({localImportVersion:49,eligibilityCol:10,allowedStatuses:[]}),false);
+assert.equal(needsEligibility_({localImportVersion:49,eligibilityCol:10,allowedStatuses:['allowed']}),true);
+assert.equal(rowCategory_({email:'a@example.invalid',status:'',eligible:false,checked:false}), 'pending');
+assert.equal(rowCategory_({email:'a@example.invalid',status:'REVIEW_REQUIRED',checked:false}), 'review');
+assert.equal(rowCategory_({email:'a@example.invalid',status:'',legacySent:true}), 'sent');
+assert.equal(filterRows_([{name:'Demo',email:'a@example.invalid',eligibility:'ติดต่อไม่ได้',category:'pending'}],queryOptions_({customer:'พร้อมโทร'})).length,0);
+let c={gid:7,localImportVersion:49,mode:'OFF',eligibilityCol:10,allowedStatuses:['old']};
+admin_=()=> 'owner@example.invalid';tabs_=()=>[c];locked_=f=>f();source_=()=>{};saveTab_=v=>{c=v};managerSetMode=(mode,gid)=>{assert.equal(gid,7);assert.equal(c.mode,'OFF');c.mode=mode;return mode};
+assert.equal(managerSaveAutomation(7,[],true),'ON');assert.equal(needsEligibility_(c),false);assert.equal(managerSaveAutomation(7,['allowed'],false),'OFF');assert.equal(needsEligibility_(c),true);
+`)(assert);
+console.log('V4.9.2 dashboard, optional restriction, navigation and DOM consistency checks passed.');
