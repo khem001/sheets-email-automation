@@ -179,10 +179,12 @@ function managerDetail(req){
 function managerSaveMessage(m){
  admin_();return locked_(()=>{
   if(tabs_().some(c=>c.mode!=='OFF'))throw Error('Set OFF before editing.');
-  if(privateMailConfig_())throw Error('Switch to the plain template explicitly before editing it.');
+  const cfg=privateMailConfig_(),saved=cfg?privateMailRead_(cfg):null;
+  if(saved&&!saved.plainSource)throw Error('Import an updated HTML template to edit its source.');
   const clean={subject:String(m.subject||'').trim(),body:String(m.body||''),signature:String(m.signature||'')};
   compose_(clean);const json=JSON.stringify(clean);
   if(Utilities.newBlob(json).getBytes().length>7500)throw Error('Message too long for private settings.');
+  if(saved)return saveDriveMail_(JSON.stringify(plainPortableMail_(clean,portableFromSaved_(saved).assets)));
   props_().setProperty(SEA.mail,json);return true;
  });
 }

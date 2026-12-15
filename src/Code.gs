@@ -1,4 +1,4 @@
-/** SBR Email Automation V4.9.2 — manual approval, fixed email content from Sheet or web; one shared send engine. */
+/** SBR Email Automation V4.10 — manual approval, fixed email content from Sheet or web; one shared send engine. */
 const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมลอัตโนมัติ',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','ON']});
 function props_(){return PropertiesService.getScriptProperties()}
 // The web deployment is explicitly MYSELF / USER_DEPLOYING.

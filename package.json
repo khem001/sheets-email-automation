@@ -1,6 +1,6 @@
 {
   "name": "sbr-email-automation",
-  "version": "4.9.2",
+  "version": "4.10.0",
   "private": true,
   "scripts": {
     "setup": "node scripts/setup-sheets.cjs",
