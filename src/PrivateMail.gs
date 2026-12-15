@@ -1,4 +1,4 @@
-/** V4.10: private Drive template; legacy property templates remain readable. */
+/** V4.11: private Drive template; legacy property templates remain readable. */
 const PRIVATE_MAIL_KEY='DISCORD_LOCAL_MAIL_V44';
 const LEGACY_PRIVATE_MAIL_KEY='DISCORD_PRIVATE_MAIL_V4';
 const MAIL_CHUNK_PREFIX='DISCORD_LOCAL_MAIL_CHUNK:';
@@ -30,7 +30,15 @@ function validateLocalMail_(raw){
  });
  for(const match of m.htmlBody.matchAll(/cid:([A-Za-z0-9_.@-]+)/gi))if(!cids.has(match[1]))throw Error('Missing inline image.');
  if(loaded.reduce((n,x)=>n+x.size,0)>MAIL_ASSET_LIMIT)throw Error('Total assets exceed 8 MiB.');
- return {privateHtml:true,subject:m.subject,body:m.body,htmlBody:m.htmlBody,assets:loaded,hash:sha256Mail_(bytes),plainSource:m.plainSource===true};
+ let followup=null;
+ if(m.followup!==undefined&&m.followup!==null){
+  const f=m.followup;
+  if(!f||typeof f!=='object'||typeof f.body!=='string'||typeof f.htmlBody!=='string'||!f.body.trim()||!f.htmlBody.trim()||f.assets?.length||f.followup||m.plainSource===true)throw Error('Invalid reply template (HTML/text, no separate attachments).');
+  if(Utilities.newBlob(f.body+f.htmlBody).getBytes().length>100*1024||/cid:/i.test(f.htmlBody))throw Error('Reply text exceeds 100 KiB or references unsupported inline asset.');
+  fixedMailText_(f.body);fixedMailText_(f.htmlBody);
+  followup={body:f.body,htmlBody:f.htmlBody};
+ }
+ return {privateHtml:true,subject:m.subject,body:m.body,htmlBody:m.htmlBody,assets:loaded,hash:sha256Mail_(bytes),plainSource:m.plainSource===true,...(followup?{followup}:{})};
 }
 function composePrivate_(m){
  const subject=fixedMailText_(m.subject).trim(),body=fixedMailText_(m.body),htmlBody=fixedMailText_(m.htmlBody);
@@ -83,7 +91,7 @@ function plainPortableMail_(m,assets){
  return {version:1,subject:msg.subject,body:msg.body,htmlBody:'<div style="white-space:pre-wrap">'+esc(msg.body)+'</div>',plainSource:true,assets:assets||[]};
 }
 function portableFromSaved_(m){
- return {version:1,subject:m.subject,body:m.body,htmlBody:m.htmlBody,plainSource:m.plainSource===true,assets:m.assets.map(x=>({kind:x.kind,name:x.name,mimeType:x.blob.getContentType(),cid:x.cid,dataBase64:Utilities.base64Encode(x.blob.getBytes())}))};
+ return {version:1,subject:m.subject,body:m.body,htmlBody:m.htmlBody,plainSource:m.plainSource===true,...(m.followup?{followup:m.followup}:{}),assets:m.assets.map(x=>({kind:x.kind,name:x.name,mimeType:x.blob.getContentType(),cid:x.cid,dataBase64:Utilities.base64Encode(x.blob.getBytes())}))};
 }
 function currentPortable_(){
  const cfg=privateMailConfig_();return cfg?portableFromSaved_(privateMailRead_(cfg)):plainPortableMail_(message_(),[]);
@@ -97,7 +105,7 @@ function managerSaveHtmlTemplate(input){
   const cfg=privateMailConfig_(),old=cfg?portableFromSaved_(privateMailRead_(cfg)):null;
   const referenced=new Set(Array.from(input.htmlBody.matchAll(/cid:([A-Za-z0-9_.@-]+)/gi),m=>m[1]));
   const assets=(old?old.assets:[]).filter(x=>x.kind==='attachment'||referenced.has(x.cid));
-  const m={version:1,subject:input.subject,body:input.body,htmlBody:input.htmlBody,assets};
+  const followup=input.followup===undefined?old?.followup:input.followup;const m={version:1,subject:input.subject,body:input.body,htmlBody:input.htmlBody,assets,...(followup?{followup}:{})};
   return saveDriveMail_(JSON.stringify(m));
  });
 }
@@ -132,6 +140,6 @@ function managerEditorState_(){
   const m=privateMailRead_(cfg),msg=composePrivate_(m),images=new Map();
   for(const x of m.assets.filter(x=>x.kind==='inline'))images.set(x.cid,'data:'+x.blob.getContentType()+';base64,'+Utilities.base64Encode(x.blob.getBytes()));
   const preview=msg.htmlBody.replace(/cid:([A-Za-z0-9_.@-]+)/gi,(whole,cid)=>images.get(cid)||whole).replace(/<\s*(?:meta|base)\b[^>]*>/gi,'');
-  return {privateActive:true,plainSource:m.plainSource,message:{subject:m.subject,body:m.body,signature:''},previewHtml:m.plainSource?'':preview,sourceHtml:m.htmlBody,assets:m.assets.map(x=>({name:x.name,kind:x.kind,size:x.size}))};
+  return {privateActive:true,plainSource:m.plainSource,message:{subject:m.subject,body:m.body,signature:''},previewHtml:m.plainSource?'':preview,sourceHtml:m.htmlBody,followup:m.followup||null,assets:m.assets.map(x=>({name:x.name,kind:x.kind,size:x.size}))};
  }catch(e){return {privateActive:true,message:{},templateError:String(e.message||e)}}
 }

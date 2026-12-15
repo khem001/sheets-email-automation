@@ -1,3 +1,15 @@
+# V4.11 — two-message manual Discord sequence
+
+Both Web App and Sheets use one shared locked send engine and the same two system columns. Existing tabs read OFF on upgrade. Pause old tabs and deployments before pushing. Use the existing Script ID and private deployment; authorize Gmail advanced service (gmail.send + gmail.metadata) in addition to existing scopes. Enable Gmail API in the linked standard Cloud project if necessary. Reauthorize and restore the existing single edit trigger if needed. Do not run obsolete deployed versions concurrently.
+
+Import the approved private portable JSON while all tabs are paused. Version 1 remains compatible; optional `followup: {body, htmlBody}` adds a real Gmail reply, with no separate attachments. First-message files remain in `assets`. No company content or customer data in Git. Legacy single-message templates remain compatible and visibly marked; import the new pair separately.
+
+The Gmail API accepts the first email, saves its ID/thread in the protected status cell note, reads the RFC Message-ID, then sends a reply with threadId, References and In-Reply-To. FIRST_SENT means first accepted, second not attempted: manually resume only the second using the same recipient, sender, row and template hash. FOLLOWUP_SENDING/FOLLOWUP_REVIEW/REVIEW_REQUIRED mean uncertain results: review Gmail, never retry automatically. Do not edit or sort rows/status notes during delivery. SENT means accepted by provider, not guaranteed inbox delivery. Historical SENT remains blocked; no retroactive followup. Gmail consumer aliases normalized for deduplication; custom domains untouched. No added trigger or polling. MailApp quota display is not an independent Gmail API quota guarantee.
+
+Run npm test before npm run setup. Update the existing deployment and reauthorize. Test disposable recipients with both files, real same-thread reply, cross-channel/cross-tab alias duplicates, OFF and eligibility, and partial/uncertain states. Mocks cannot prove real Gmail delivery.
+
+---
+
 # V4.9.2 — SBR Email Automation
 
 The current UI replaces the older Manager.html completely using the approved V4.9.1 offline design (CSS, layout, embedded SVGs). No Discord service card, simulated customer dataset, automatic modal opening, or duplicate Google Sheets navigation. The actual Web App uses google.script.run only. Dashboard aggregates registered sheets from live rows, with three charts and current quota (no assumed quota ceiling). Sent daily counts use known SENT timestamps; undated historical sends are noted separately. Pending means not yet sent, never "must send". Recipient table shows mapped customer status, package, and follow-up notes. Status restrictions are optional; a blank allow-list means manual selection without a status gate. Existing restrictions are preserved until explicitly cleared. Sender verification, row snapshot, explicit confirmation, single trigger, cross-tab duplicate detection, and uncertain-delivery review remain. Older configurations read OFF on upgrade.

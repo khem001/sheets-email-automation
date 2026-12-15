@@ -1,5 +1,5 @@
 /** Private Discord email console. All public endpoints authenticate the installer. */
-function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.10 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
+function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.11 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
 function sheetId_(url){const m=String(url).trim().match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)(?:\/|$)/);if(!m)throw Error('Use a Google Sheets link.');return m[1]}
 function getSheet_(id,gid){const ss=SpreadsheetApp.openById(id),sh=ss.getSheets().find(s=>s.getSheetId()===Number(gid));if(!sh)throw Error('Sheet not found.');return sh}
 function headers_(sh){return sh.getLastColumn()?sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(x=>x.trim()):[]}
@@ -101,7 +101,7 @@ function recipientIndex_(sh,c,deadline){
   const names=read(c.nameCol),emails=read(c.emailCol),statuses=read(c.statusCol),pkg=read(c.packageCol),notes=read(c.noteCol),legacy=read(c.legacySentCol),eligibility=read(c.eligibilityCol),boxes=sh.getRange(start+2,c.sendCol,n,1).getValues().flat();
   for(let i=0;i<n;i++){
    if(!names[i].trim()&&!emails[i].trim())continue;
-   const email=emails[i].trim().toLowerCase(),invalid=!validEmail_(email);
+   const email=emailKey_(emails[i]),invalid=!validEmail_(emails[i].trim());
    const row={id:c.id,gid:c.gid,sheet:c.sheet,mode:c.mode,noteMapped:!!c.noteCol,row:start+i+2,name:names[i],email:emails[i],package:pkg[i],note:notes[i],eligibility:eligibility[i].trim(),eligible:!needsEligibility_(c)||eligibilityAllowed_(c,eligibility[i]),status:statuses[i],checked:boxes[i]===true,legacySent:!!legacy[i],invalid};
    row.locked=row.eligible===false||row.legacySent||!retryable_(row.status)||row.checked||row.invalid||c.mode!=='ON';
    row.category=rowCategory_(row);
@@ -110,7 +110,7 @@ function recipientIndex_(sh,c,deadline){
    summary.total++;summary[row.category]++;if(invalid)summary.invalid++;
   }
  }
- for(const row of rows){row.duplicate=(freq.get(row.email.trim().toLowerCase())||0)>1;if(row.duplicate)summary.duplicate++;}
+ for(const row of rows){row.duplicate=(freq.get(emailKey_(row.email))||0)>1;if(row.duplicate)summary.duplicate++;}
  const allPackages=[...packages].sort((a,b)=>a.localeCompare(b,'th'));
  return {rows,summary,packages:allPackages.slice(0,500),packageOverflow:allPackages.length>500};
 }
@@ -140,16 +140,16 @@ function managerState(view,offset,filters){
   const noteOk=view==='recipients'&&c.noteCol&&header_(sh,c.noteCol)===c.noteHeader;
   if(readPackage&&c.packageCol&&!packageOk)warnings.push('packageMapping');
   const idx=recipientIndex_(sh,{...c,packageCol:packageOk?c.packageCol:0,noteCol:noteOk?c.noteCol:0},deadline);
-  for(const row of idx.rows){selectedRows.push(row);track(row.email.trim().toLowerCase(),row.legacySent||!retryable_(row.status))}
+  for(const row of idx.rows){selectedRows.push(row);track(emailKey_(row.email),row.legacySent||!retryable_(row.status))}
   idx.packages.forEach(p=>packages.add(p));if(idx.packageOverflow)warnings.push('packageOverflow');
  }
  if(crossTab&&target!=='all'){
-  const wanted=new Set(selectedRows.map(r=>r.email.trim().toLowerCase()).filter(validEmail_));
+  const wanted=new Set(selectedRows.map(r=>emailKey_(r.email)).filter(validEmail_));
   for(const c of tabs.filter(t=>!selected.includes(t))){
    checkReadTime_(deadline);const sh=source_(c,ss),count=Math.max(0,sh.getLastRow()-1);
    for(let start=0;start<count;start+=2000){
     checkReadTime_(deadline);const n=Math.min(2000,count-start),read=col=>sh.getRange(start+2,col,n,1).getDisplayValues().flat();
-    const emails=read(c.emailCol),keys=emails.map(e=>e.trim().toLowerCase());
+    const emails=read(c.emailCol),keys=emails.map(emailKey_);
     if(!keys.some(k=>wanted.has(k)))continue;
     const statuses=read(c.statusCol),legacy=c.legacySentCol?read(c.legacySentCol):[];
     for(let i=0;i<n;i++)if(wanted.has(keys[i]))track(keys[i],!!legacy[i]||!retryable_(statuses[i]));
@@ -157,7 +157,7 @@ function managerState(view,offset,filters){
   }
  }
  const summary={total:0,sent:0,pending:0,review:0,duplicate:0,invalid:0};
- for(const row of selectedRows){const key=row.email.trim().toLowerCase();row.duplicate=(freq.get(key)||0)>1;row.duplicateDelivery=row.duplicate&&delivered.has(key)&&!row.legacySent&&retryable_(row.status);if(row.duplicateDelivery){row.locked=true;row.category='review'}summary.total++;summary[row.category]++;if(row.duplicate)summary.duplicate++;if(row.invalid)summary.invalid++}
+ for(const row of selectedRows){const key=emailKey_(row.email);row.duplicate=(freq.get(key)||0)>1;row.duplicateDelivery=row.duplicate&&delivered.has(key)&&!row.legacySent&&retryable_(row.status);if(row.duplicateDelivery){row.locked=true;row.category='review'}summary.total++;summary[row.category]++;if(row.duplicate)summary.duplicate++;if(row.invalid)summary.invalid++}
  checkReadTime_(deadline);
  const base={connected:true,tabs:publicTabs,mode:selected.length===1?selected[0].mode:'MULTI',sheet:selected.map(c=>c.sheet).join(', '),summary,duplicateScope:crossTab?'all':'selected'};
  if(view==='dashboard')return {...base,quota:MailApp.getRemainingDailyQuota(),total:summary.total,charts:dashboardCharts_(selectedRows,selected)};
@@ -190,7 +190,7 @@ function managerSaveMessage(m){
 }
 function managerSetMode(mode,gid){
  admin_();return locked_(()=>{const tabs=tabs_(),c=tabs.find(c=>c.gid===Number(gid));if(!c)throw Error('Select a configured tab.');if(!SEA.modes.includes(mode))throw Error('Invalid mode.');
-  if(mode!=='OFF'){if(c.legacyUpgrade)throw Error('Reconnect tab after upgrading.');if(needsEligibility_(c)&&!eligibilityReady_(c))throw Error('Configure allowed customer statuses first.');if(!senderReady_())throw Error('Confirm the sender account first.');source_(c);compose_(message_());if(!triggerReady_(c))throw Error('Reconnect to restore the single edit trigger.');if(MailApp.getRemainingDailyQuota()<1)throw Error('Daily mail quota is exhausted.');}
+  if(mode!=='OFF'){if(c.legacyUpgrade)throw Error('Reconnect tab after upgrading.');if(needsEligibility_(c)&&!eligibilityReady_(c))throw Error('Configure allowed customer statuses first.');if(!senderReady_())throw Error('Confirm the sender account first.');source_(c);const m=message_();compose_(m);if(m.followup)assertSequenceService_();if(!triggerReady_(c))throw Error('Reconnect to restore the single edit trigger.');if(MailApp.getRemainingDailyQuota()<(m.followup?2:1))throw Error('Daily mail quota is exhausted.');}
   saveTab_({...c,mode});return mode;
  });
 }
@@ -224,7 +224,7 @@ function triggerReady_(c){
 }
 function readiness_(){
  const account=admin_(),expected=props_().getProperty('SBR_SENDER_EMAIL')||'';
- let templateReady=false;try{compose_(message_());templateReady=true}catch(_){}
+ let templateReady=false;try{const m=message_();compose_(m);if(m.followup)assertSequenceService_();templateReady=true}catch(_){}
  const tabs=tabs_().map(c=>{
   let sourceReady=false,triggerReady=false;
   try{source_(c);sourceReady=true}catch(_){}
@@ -275,5 +275,16 @@ function managerRestoreTrigger(){
   ts.filter(t=>t.getUniqueId()!==one.getUniqueId()).forEach(t=>ScriptApp.deleteTrigger(t));
   for(const c of tabs)saveTab_({...c,mode:'OFF',uid:one.getUniqueId()});
   return true;
+ });
+}
+
+function managerResumeFollowup(s){
+ const actor=admin_();return locked_(()=>{
+  const c=s?tab_(s.id,s.gid):null;if(!c||c.mode!=='ON'||!c.approvers.includes(actor)||!senderReady_())throw Error('เปิดแท็บและยืนยันผู้ส่งก่อน');
+  const sh=source_(c);if(!Number.isInteger(s.row)||s.row<2||s.row>sh.getLastRow())throw Error('Invalid row.');
+  const current=snapshot_(sh,c,s.row);
+  if(!sameSnapshot_(s,current)||statusCode_(current.status)!=='FIRST_SENT'||!current.checked||current.legacySent)throw Error('สถานะเปลี่ยนหรือผลการส่งไม่แน่นอน ตรวจสอบ Gmail');
+  const m=message_(),r=sequenceReceipt_(sh.getRange(s.row,c.statusCol));
+  return {outcome:finishSequence_(sh,c,s.row,m,r)};
  });
 }
