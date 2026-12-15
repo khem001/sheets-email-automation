@@ -1,5 +1,5 @@
 
-/** V4.7 Sheets-only installer. Private settings never belong in the repository. */
+/** V4.9.2 private installer. Private settings never belong in the repository. */
 const SBR_SETUP_KEY='SBR_SETUP_V48', SBR_ENABLE_KEY='SBR_ENABLE_TAB_V48';
 function sbrSetupInput_(){
  const raw=props_().getProperty(SBR_SETUP_KEY)||props_().getProperty('SBR_SETUP_V47');
@@ -17,11 +17,10 @@ function sbrSetupPlan_(config){
   if(!sh)throw Error('Configured tab not found.');
   const h=headers_(sh),old=tab_(ss.getId(),sh.getSheetId());
   const col=(value,label)=>{const n=Number(value);if(!Number.isInteger(n)||n<1||n>h.length||!h[n-1])throw Error('Invalid '+label+' column.');return n};
-  const n=col(t.nameCol||(old&&old.nameCol),'name'),e=col(t.emailCol||(old&&old.emailCol),'email'),s=col(t.eligibilityCol,'customer status');
+  const n=col(t.nameCol||(old&&old.nameCol),'name'),e=col(t.emailCol||(old&&old.emailCol),'email'),s=t.eligibilityCol?col(t.eligibilityCol,'customer status'):0;
   const p=props_(),record=p.getProperty('DISCORD_MAP:'+ss.getId()+':'+sh.getSheetId()),pair=record?JSON.parse(record):findPair_(h);
   if(new Set([n,e,s]).size!==3||pair&&[pair.sendCol,pair.statusCol,pair.legacySentCol].some(x=>[n,e,s].includes(x)))throw Error('Mapped columns overlap.');
-  if(!Array.isArray(t.allowedStatuses)||!t.allowedStatuses.length||t.allowedStatuses.some(x=>typeof x!=='string'||!x.trim()))throw Error('Explicit allowed customer statuses required.');
-  const allowed=[...new Set(t.allowedStatuses.map(x=>x.trim()))];
+  const allowed=normalizeAllowedStatuses_(t.allowedStatuses||[]);if(allowed.length&&!s)throw Error('Map customer status before restricting sending.');
   const opts={};for(const k of ['package','note','nickname','phone','purchase'])opts[k+'Col']=t[k+'Col']===undefined?((old&&old[k+'Col'])||0):t[k+'Col'];
   plans.push({sh,headers:h,n,e,s,allowed,opts});
  }
@@ -45,12 +44,12 @@ function setupSystem(){
 function verifySheetSetup(){
  admin_();const all=tabs_(),triggers=ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()===SEA.handler);
  let templateReady=false;try{compose_(message_());templateReady=true}catch(_){}
- const result={version:'4.8',templateReady,senderReady:senderReady_(),tabs:all.map(c=>({sheet:c.sheet,mode:c.mode,configured:!!c.eligibilityCol,sendCol:c.sendCol,statusCol:c.statusCol,triggerReady:triggers.some(t=>t.getUniqueId()===c.uid)})),triggerCount:triggers.length};
+ const result={version:'4.9.2',templateReady,senderReady:senderReady_(),tabs:all.map(c=>({sheet:c.sheet,mode:c.mode,configured:!needsEligibility_(c)||eligibilityReady_(c),sendCol:c.sendCol,statusCol:c.statusCol,triggerReady:triggers.some(t=>t.getUniqueId()===c.uid)})),triggerCount:triggers.length};
  console.log(JSON.stringify(result));return result;
 }
 function enableSheetSending(){
  admin_();const name=props_().getProperty(SBR_ENABLE_KEY),c=tabs_().find(t=>t.sheet===name);
- if(!c||!c.eligibilityCol||!c.allowedStatuses||!c.allowedStatuses.length)throw Error('Set SBR_ENABLE_TAB_V48 to an explicitly reviewed configured tab.');
+ if(!c||(needsEligibility_(c)&&!eligibilityReady_(c)))throw Error('Set SBR_ENABLE_TAB_V48 to an explicitly reviewed configured tab.');
  return managerSetMode('ON',c.gid);
 }
 function pauseSheetSending(){return managerPauseAll()}
