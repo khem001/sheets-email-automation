@@ -1,3 +1,12 @@
+# V4.9.2 — SBR Email Automation
+
+The current UI replaces the older Manager.html completely using the approved V4.9.1 offline design (CSS, layout, embedded SVGs). No Discord service card, simulated customer dataset, automatic modal opening, or duplicate Google Sheets navigation. The actual Web App uses google.script.run only. Dashboard aggregates registered sheets from live rows, with three charts and current quota (no assumed quota ceiling). Sent daily counts use known SENT timestamps; undated historical sends are noted separately. Pending means not yet sent, never "must send". Recipient table shows mapped customer status, package, and follow-up notes. Status restrictions are optional; a blank allow-list means manual selection without a status gate. Existing restrictions are preserved until explicitly cleared. Sender verification, row snapshot, explicit confirmation, single trigger, cross-tab duplicate detection, and uncertain-delivery review remain. Older configurations read OFF on upgrade.
+
+Before upgrading: pause all tabs in old deployment, archive obsolete deployments, back up source and private config. Use existing .clasp.json and authorized account. In Codespaces: git fetch origin; git switch feature/ui-v492; git pull --ff-only; npm test; npm run setup. Update the existing private Apps Script deployment (execute as me, only myself) to a new version, then open in Brave. No sheet edits happen from git push. In Settings reconnect/select each desired tab using real headers, preserve existing system columns, and confirm sender. Use a controlled test recipient before enabling actual tabs. No automatic sending from setup. Historical property keys and old recognized headers remain for migration only. No actual Google Workspace delivery verification is represented by mock test results.
+
+
+---
+
 # V4.8 Unified — private Web App and Sheets
 
 Use the same authorized sender account, same existing Apps Script ID, GitHub repository and workbook. No new project, login, polling or database. Restore full Web App. One send engine, one installable edit trigger, single-row explicit approval from either UI or Sheets. Both enforce exact allowed customer status, sender identity and cross-tab duplicate checks. Older configurations read OFF until reviewed. Existing columns and historical status/timestamps are retained. New checkbox header: ส่งอีเมลอัตโนมัติ. Existing recognized header is reused without rename. 
