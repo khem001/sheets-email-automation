@@ -95,7 +95,8 @@ function managerSaveHtmlTemplate(input){
   assertMailPaused_();
   if(!input||typeof input.subject!=='string'||typeof input.body!=='string'||typeof input.htmlBody!=='string')throw Error('Invalid HTML template.');
   const cfg=privateMailConfig_(),old=cfg?portableFromSaved_(privateMailRead_(cfg)):null;
-  const assets=(old?old.assets:[]).filter(x=>x.kind==='attachment'||input.htmlBody.includes('cid:'+x.cid));
+  const referenced=new Set(Array.from(input.htmlBody.matchAll(/cid:([A-Za-z0-9_.@-]+)/gi),m=>m[1]));
+  const assets=(old?old.assets:[]).filter(x=>x.kind==='attachment'||referenced.has(x.cid));
   const m={version:1,subject:input.subject,body:input.body,htmlBody:input.htmlBody,assets};
   return saveDriveMail_(JSON.stringify(m));
  });
@@ -131,6 +132,6 @@ function managerEditorState_(){
   const m=privateMailRead_(cfg),msg=composePrivate_(m),images=new Map();
   for(const x of m.assets.filter(x=>x.kind==='inline'))images.set(x.cid,'data:'+x.blob.getContentType()+';base64,'+Utilities.base64Encode(x.blob.getBytes()));
   const preview=msg.htmlBody.replace(/cid:([A-Za-z0-9_.@-]+)/gi,(whole,cid)=>images.get(cid)||whole).replace(/<\s*(?:meta|base)\b[^>]*>/gi,'');
-  return {privateActive:true,plainSource:m.plainSource,message:{subject:m.subject,body:m.body,signature:''},previewHtml:m.plainSource?'':preview,assets:m.assets.map(x=>({name:x.name,kind:x.kind,size:x.size}))};
+  return {privateActive:true,plainSource:m.plainSource,message:{subject:m.subject,body:m.body,signature:''},previewHtml:m.plainSource?'':preview,sourceHtml:m.htmlBody,assets:m.assets.map(x=>({name:x.name,kind:x.kind,size:x.size}))};
  }catch(e){return {privateActive:true,message:{},templateError:String(e.message||e)}}
 }
