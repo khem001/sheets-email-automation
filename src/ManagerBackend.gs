@@ -1,5 +1,5 @@
 /** Private Discord email console. All public endpoints authenticate the installer. */
-function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.11 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
+function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.12 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
 function sheetId_(url){const m=String(url).trim().match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)(?:\/|$)/);if(!m)throw Error('Use a Google Sheets link.');return m[1]}
 function getSheet_(id,gid){const ss=SpreadsheetApp.openById(id),sh=ss.getSheets().find(s=>s.getSheetId()===Number(gid));if(!sh)throw Error('Sheet not found.');return sh}
 function headers_(sh){return sh.getLastColumn()?sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(x=>x.trim()):[]}
@@ -24,7 +24,7 @@ function managerConnect(req){
  const actor=admin_();return locked_(()=>{
   if(!req||!['auto','manual'].includes(req.kind)||!req.headers)throw Error('Invalid setup request.');
   const p=props_(),id=sheetId_(req.url),sh=getSheet_(id,req.gid),gid=sh.getSheetId(),h=headers_(sh);
-  const registered=tabs_();if(registered.some(c=>c.id!==id))throw Error('Use the registered workbook. Multiple workbooks are not supported.');
+  // Keep existing workbook registrations and delivery evidence; new connections start OFF.
   const n=Number(req.nameCol),e=Number(req.emailCol),pkg=Number(req.packageCol||0);
   const good=col=>Number.isInteger(col)&&col>0&&col<=h.length&&!!h[col-1];
   if(!good(n)||!good(e)||n===e||req.headers[n-1]!==h[n-1]||req.headers[e-1]!==h[e-1])throw Error('Source headers changed or invalid.');
@@ -55,7 +55,7 @@ function managerConnect(req){
    if(!sh.getRange(1,pair.sendCol,Math.max(1,sh.getLastRow()),2).isBlank())throw Error('Destination no longer empty.');
    sh.getRange(1,pair.sendCol,1,2).setValues([[SEA.sendHeader,SEA.statusHeader]]).setBackground('#6941c6').setFontColor('#ffffff').setFontWeight('bold');
   }
-  const c={...extras,eligibilityCol,eligibilityHeader:eligibilityCol?h[eligibilityCol-1]:'',allowedStatuses,id,gid,sheet:sh.getName(),nameCol:n,emailCol:e,nameHeader:h[n-1],emailHeader:h[e-1],packageCol:pkg,packageHeader:pkg?h[pkg-1]:'',sendCol:pair.sendCol,statusCol:pair.statusCol,sendHeader:header_(sh,pair.sendCol),statusHeader:header_(sh,pair.statusCol),legacySentCol:pair.legacySentCol||0,approvers,mode:'OFF',uid:''};
+  const c={...extras,workbookName:sh.getParent().getName(),eligibilityCol,eligibilityHeader:eligibilityCol?h[eligibilityCol-1]:'',allowedStatuses,id,gid,sheet:sh.getName(),nameCol:n,emailCol:e,nameHeader:h[n-1],emailHeader:h[e-1],packageCol:pkg,packageHeader:pkg?h[pkg-1]:'',sendCol:pair.sendCol,statusCol:pair.statusCol,sendHeader:header_(sh,pair.sendCol),statusHeader:header_(sh,pair.statusCol),legacySentCol:pair.legacySentCol||0,approvers,mode:'OFF',uid:''};
   p.setProperty(recordKey,JSON.stringify({sendCol:c.sendCol,statusCol:c.statusCol,sendHeader:c.sendHeader,statusHeader:c.statusHeader,legacySentCol:c.legacySentCol}));
   if(sh.getMaxRows()<2)sh.insertRowsAfter(1,1);
   sh.getRange(2,c.sendCol,sh.getMaxRows()-1,1).setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().setAllowInvalid(false).build());
@@ -63,12 +63,8 @@ function managerConnect(req){
   protection_(sh,sh.getRange(2,c.sendCol,sh.getMaxRows()-1,1),'approval',approvers);
   protection_(sh,sh.getRange(1,c.statusCol,sh.getMaxRows(),1),'status',[]);
   SpreadsheetApp.flush();
-  // Reuse the existing onEdit for this file. Only one source is active at a time.
-  const triggers=ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()===SEA.handler);
-  const existing=triggers.find(t=>t.getTriggerSourceId()===id&&t.getEventType()===ScriptApp.EventType.ON_EDIT);
-  const trigger=existing||ScriptApp.newTrigger(SEA.handler).forSpreadsheet(id).onEdit().create();
-  c.uid=trigger.getUniqueId();
-  triggers.filter(t=>t.getUniqueId()!==c.uid).forEach(t=>ScriptApp.deleteTrigger(t));
+  // Exactly one installable edit trigger per workbook; never delete another workbook's trigger.
+  c.uid=ensureWorkbookTrigger_(id);
   for(const other of tabs_()){if(other.id===id&&other.gid!==gid&&other.uid!==c.uid)saveTab_({...other,uid:c.uid,mode:'OFF'});}
   saveTab_(c);
   return {created:fresh,legacy:!!c.legacySentCol,mode:c.mode,sendCol:c.sendCol,statusCol:c.statusCol};
@@ -102,7 +98,7 @@ function recipientIndex_(sh,c,deadline){
   for(let i=0;i<n;i++){
    if(!names[i].trim()&&!emails[i].trim())continue;
    const email=emailKey_(emails[i]),invalid=!validEmail_(emails[i].trim());
-   const row={id:c.id,gid:c.gid,sheet:c.sheet,mode:c.mode,noteMapped:!!c.noteCol,row:start+i+2,name:names[i],email:emails[i],package:pkg[i],note:notes[i],eligibility:eligibility[i].trim(),eligible:!needsEligibility_(c)||eligibilityAllowed_(c,eligibility[i]),status:statuses[i],checked:boxes[i]===true,legacySent:!!legacy[i],invalid};
+   const row={id:c.id,gid:c.gid,sheet:tabLabel_(c),mode:c.mode,noteMapped:!!c.noteCol,row:start+i+2,name:names[i],email:emails[i],package:pkg[i],note:notes[i],eligibility:eligibility[i].trim(),eligible:!needsEligibility_(c)||eligibilityAllowed_(c,eligibility[i]),status:statuses[i],checked:boxes[i]===true,legacySent:!!legacy[i],invalid};
    row.locked=row.eligible===false||row.legacySent||!retryable_(row.status)||row.checked||row.invalid||c.mode!=='ON';
    row.category=rowCategory_(row);
    rows.push(row);if(validEmail_(email))freq.set(email,(freq.get(email)||0)+1);
@@ -120,22 +116,22 @@ function filterRows_(rows,f){
  if(f.sort==='recent'){const time=r=>statusCode_(r.status)==='SENT'?(r.status.match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/)||[''])[0]:'';filtered.sort((a,b)=>time(b).localeCompare(time(a))||a.row-b.row)}
  return filtered;
 }
-function publicTab_(c){return {id:c.id,gid:c.gid,sheet:c.sheet,mode:c.mode,nameCol:c.nameCol,emailCol:c.emailCol,packageCol:c.packageCol||0,noteCol:c.noteCol||0,nicknameCol:c.nicknameCol||0,phoneCol:c.phoneCol||0,purchaseCol:c.purchaseCol||0,sendCol:c.sendCol,statusCol:c.statusCol,legacyUpgrade:!!c.legacyUpgrade,eligibilityCol:c.eligibilityCol||0,allowedStatuses:c.allowedStatuses||[],eligibilityReady:!needsEligibility_(c)||eligibilityReady_(c)}}
+function publicTab_(c){return {id:c.id,gid:c.gid,sheet:c.sheet,label:tabLabel_(c),workbookName:c.workbookName||'',mode:c.mode,nameCol:c.nameCol,emailCol:c.emailCol,packageCol:c.packageCol||0,noteCol:c.noteCol||0,nicknameCol:c.nicknameCol||0,phoneCol:c.phoneCol||0,purchaseCol:c.purchaseCol||0,sendCol:c.sendCol,statusCol:c.statusCol,legacyUpgrade:!!c.legacyUpgrade,eligibilityCol:c.eligibilityCol||0,allowedStatuses:c.allowedStatuses||[],eligibilityReady:!needsEligibility_(c)||eligibilityReady_(c)}}
 function managerState(view,offset,filters){
  admin_();const tabs=tabs_(),publicTabs=tabs.map(publicTab_);
  if(view==='editor')return managerEditorState_();
  if(view==='settings'||view==='sheets')return {connected:!!tabs.length,tabs:publicTabs,connection:publicTabs[0]||null,mode:'OFF',...(view==='settings'?{readiness:readiness_()}: {})};
  if(!tabs.length)return {connected:false,tabs:[]};
  if(!['dashboard','recipients'].includes(view))throw Error('Unknown view.');
- const target=String(filters?.tab??'all'),selected=target==='all'?tabs:tabs.filter(c=>String(c.gid)===target);
+ const target=String(filters?.tab??'all'),selected=target==='all'?tabs:[selectTab_(tabs,target)].filter(Boolean);
  if(!selected.length)throw Error('Tab selection changed. Choose a configured tab.');
  const selectedRows=[],packages=new Set(),freq=new Map(),delivered=new Set(),warnings=[];
- const deadline=readDeadline_(),ss=SpreadsheetApp.openById(tabs[0].id),f=queryOptions_(filters);
+ const deadline=readDeadline_(),books=new Map(),f=queryOptions_(filters);const book=c=>{if(!books.has(c.id))books.set(c.id,SpreadsheetApp.openById(c.id));return books.get(c.id)};
  // For consistent dashboard and recipient totals, selected-tab views read only email/status evidence from other registered tabs.
  const crossTab=true;
  const track=(key,terminal)=>{if(!validEmail_(key))return;freq.set(key,(freq.get(key)||0)+1);if(terminal)delivered.add(key)};
  for(const c of selected){
-  checkReadTime_(deadline);const sh=source_(c,ss),readPackage=view==='recipients';
+  checkReadTime_(deadline);const sh=source_(c,book(c)),readPackage=view==='recipients';
   const packageOk=readPackage&&c.packageCol&&header_(sh,c.packageCol)===c.packageHeader;
   const noteOk=view==='recipients'&&c.noteCol&&header_(sh,c.noteCol)===c.noteHeader;
   if(readPackage&&c.packageCol&&!packageOk)warnings.push('packageMapping');
@@ -146,7 +142,7 @@ function managerState(view,offset,filters){
  if(crossTab&&target!=='all'){
   const wanted=new Set(selectedRows.map(r=>emailKey_(r.email)).filter(validEmail_));
   for(const c of tabs.filter(t=>!selected.includes(t))){
-   checkReadTime_(deadline);const sh=source_(c,ss),count=Math.max(0,sh.getLastRow()-1);
+   checkReadTime_(deadline);const sh=source_(c,book(c)),count=Math.max(0,sh.getLastRow()-1);
    for(let start=0;start<count;start+=2000){
     checkReadTime_(deadline);const n=Math.min(2000,count-start),read=col=>sh.getRange(start+2,col,n,1).getDisplayValues().flat();
     const emails=read(c.emailCol),keys=emails.map(emailKey_);
@@ -159,7 +155,7 @@ function managerState(view,offset,filters){
  const summary={total:0,sent:0,pending:0,review:0,duplicate:0,invalid:0};
  for(const row of selectedRows){const key=emailKey_(row.email);row.duplicate=(freq.get(key)||0)>1;row.duplicateDelivery=row.duplicate&&delivered.has(key)&&!row.legacySent&&retryable_(row.status);if(row.duplicateDelivery){row.locked=true;row.category='review'}summary.total++;summary[row.category]++;if(row.duplicate)summary.duplicate++;if(row.invalid)summary.invalid++}
  checkReadTime_(deadline);
- const base={connected:true,tabs:publicTabs,mode:selected.length===1?selected[0].mode:'MULTI',sheet:selected.map(c=>c.sheet).join(', '),summary,duplicateScope:crossTab?'all':'selected'};
+ const base={connected:true,tabs:publicTabs,mode:selected.length===1?selected[0].mode:'MULTI',sheet:selected.map(tabLabel_).join(', '),summary,duplicateScope:crossTab?'all':'selected'};
  if(view==='dashboard')return {...base,quota:MailApp.getRemainingDailyQuota(),total:summary.total,charts:dashboardCharts_(selectedRows,selected)};
  const filtered=filterRows_(selectedRows,f),total=filtered.length;checkReadTime_(deadline);
  offset=Math.max(0,Math.floor((Number(offset)||0)/f.size)*f.size);offset=Math.min(offset,Math.max(0,Math.floor((total-1)/f.size)*f.size));
@@ -189,8 +185,8 @@ function managerSaveMessage(m){
  });
 }
 function managerSetMode(mode,gid){
- admin_();return locked_(()=>{const tabs=tabs_(),c=tabs.find(c=>c.gid===Number(gid));if(!c)throw Error('Select a configured tab.');if(!SEA.modes.includes(mode))throw Error('Invalid mode.');
-  if(mode!=='OFF'){if(c.legacyUpgrade)throw Error('Reconnect tab after upgrading.');if(needsEligibility_(c)&&!eligibilityReady_(c))throw Error('Configure allowed customer statuses first.');if(!senderReady_())throw Error('Confirm the sender account first.');source_(c);const m=message_();compose_(m);if(m.followup)assertSequenceService_();if(!triggerReady_(c))throw Error('Reconnect to restore the single edit trigger.');if(MailApp.getRemainingDailyQuota()<(m.followup?2:1))throw Error('Daily mail quota is exhausted.');}
+ admin_();return locked_(()=>{const tabs=tabs_(),c=selectTab_(tabs,gid);if(!c)throw Error('Select a configured tab.');if(!SEA.modes.includes(mode))throw Error('Invalid mode.');
+  if(mode!=='OFF'){if(c.legacyUpgrade)throw Error('Reconnect tab after upgrading.');if(needsEligibility_(c)&&!eligibilityReady_(c))throw Error('Configure allowed customer statuses first.');if(!senderReady_())throw Error('Confirm the sender account first.');source_(c);const m=message_();compose_(m);if(m.followup)assertSequenceService_();if(!triggerReady_(c))throw Error('Reconnect to restore the workbook edit trigger.');if(MailApp.getRemainingDailyQuota()<(m.followup?2:1))throw Error('Daily mail quota is exhausted.');}
   saveTab_({...c,mode});return mode;
  });
 }
@@ -202,7 +198,7 @@ function managerApprove(s){
   if(!validEmail_(current.email.trim()))throw Error('Invalid recipient.');
   if(Number(c.localImportVersion)>=48&&!senderReady_())throw Error('Sender not verified.');
   if(needsEligibility_(c)&&!eligibilityAllowed_(c,current.eligibility))throw Error('Customer status is not allowed.');
-  sh.getRange(s.row,c.sendCol).setValue(true);SpreadsheetApp.flush();const outcome=sendApprovedRow_(sh,c,s.row,actor,{...current,checked:true});const updated=snapshot_(sh,c,s.row);const row={...updated,eligible:!needsEligibility_(c)||eligibilityAllowed_(c,updated.eligibility),id:c.id,gid:c.gid,sheet:c.sheet,mode:c.mode,noteMapped:!!c.noteCol,package:c.packageCol&&header_(sh,c.packageCol)===c.packageHeader?sh.getRange(s.row,c.packageCol).getDisplayValue():'',invalid:!validEmail_(updated.email.trim())};row.category=rowCategory_(row);row.locked=row.eligible===false||row.legacySent||!retryable_(row.status)||row.checked||row.invalid;return {outcome,row};
+  sh.getRange(s.row,c.sendCol).setValue(true);SpreadsheetApp.flush();const outcome=sendApprovedRow_(sh,c,s.row,actor,{...current,checked:true});const updated=snapshot_(sh,c,s.row);const row={...updated,eligible:!needsEligibility_(c)||eligibilityAllowed_(c,updated.eligibility),id:c.id,gid:c.gid,sheet:tabLabel_(c),mode:c.mode,noteMapped:!!c.noteCol,package:c.packageCol&&header_(sh,c.packageCol)===c.packageHeader?sh.getRange(s.row,c.packageCol).getDisplayValue():'',invalid:!validEmail_(updated.email.trim())};row.category=rowCategory_(row);row.locked=row.eligible===false||row.legacySent||!retryable_(row.status)||row.checked||row.invalid;return {outcome,row};
  });
 }
 // Explicit recovery only: never clear delivery evidence or send mail.
@@ -218,9 +214,16 @@ function managerResetPendingCheckbox(s){
 function managerPauseAll(){admin_();return locked_(()=>{for(const c of tabs_())saveTab_({...c,mode:'OFF'});return true})}
 function managerDisconnect(){admin_();return locked_(()=>{for(const c of tabs_())saveTab_({...c,mode:'OFF',uid:''});ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()===SEA.handler).forEach(t=>ScriptApp.deleteTrigger(t));props_().setProperty('MODE','OFF');return true})}
 
+function workbookTriggers_(id){
+ return ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()===SEA.handler&&t.getTriggerSourceId()===id&&t.getEventType()===ScriptApp.EventType.ON_EDIT);
+}
+function ensureWorkbookTrigger_(id){
+ const ts=workbookTriggers_(id),one=ts[0]||ScriptApp.newTrigger(SEA.handler).forSpreadsheet(id).onEdit().create(),uid=one.getUniqueId();
+ ts.filter(t=>t.getUniqueId()!==uid).forEach(t=>ScriptApp.deleteTrigger(t));return uid;
+}
 function triggerReady_(c){
- const ts=ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()===SEA.handler);
- return ts.length===1&&ts[0].getUniqueId()===c.uid&&ts[0].getTriggerSourceId()===c.id&&ts[0].getEventType()===ScriptApp.EventType.ON_EDIT;
+ const ts=workbookTriggers_(c.id);
+ return ts.length===1&&ts[0].getUniqueId()===c.uid;
 }
 function readiness_(){
  const account=admin_(),expected=props_().getProperty('SBR_SENDER_EMAIL')||'';
@@ -229,7 +232,7 @@ function readiness_(){
   let sourceReady=false,triggerReady=false;
   try{source_(c);sourceReady=true}catch(_){}
   try{triggerReady=triggerReady_(c)}catch(_){}
-  return {gid:c.gid,sheet:c.sheet,sourceReady,triggerReady,eligibilityReady:!needsEligibility_(c)||eligibilityReady_(c)};
+  return {id:c.id,gid:c.gid,sheet:c.sheet,sourceReady,triggerReady,eligibilityReady:!needsEligibility_(c)||eligibilityReady_(c)};
  });
  return {account,expected,senderReady:senderReady_(),templateReady,quota:MailApp.getRemainingDailyQuota(),tabs};
 }
@@ -246,10 +249,10 @@ function managerPinSender(expected){
 
 /** Counts rows, not inferred need for email. Historical dates only from known delivery records. */
 function dashboardCharts_(rows,tabs){
- const daily={},byTab=tabs.map(c=>({gid:c.gid,sheet:c.sheet,total:0,sent:0,pending:0,review:0})),index=new Map(byTab.map(t=>[t.gid,t]));
+ const daily={},byTab=tabs.map(c=>({gid:c.gid,sheet:tabLabel_(c),total:0,sent:0,pending:0,review:0})),index=new Map(tabs.map((c,i)=>[tabKey_(c),byTab[i]]));
  let undated=0;
  for(const row of rows){
-  const t=index.get(row.gid);if(t){t.total++;t[row.category]++}
+  const t=index.get(tabKey_(row));if(t){t.total++;t[row.category]++}
   if(row.category==='sent'){
    const m=statusCode_(row.status)==='SENT'&&String(row.status).match(/^SENT \| (\d{4}-\d{2}-\d{2}) \d{2}:\d{2}:\d{2}$/);
    if(m)daily[m[1]]=(daily[m[1]]||0)+1;else undated++;
@@ -260,20 +263,21 @@ function dashboardCharts_(rows,tabs){
 }
 function managerSaveAutomation(gid,allowed,enable){
  admin_();const values=normalizeAllowedStatuses_(allowed);
- const current=locked_(()=>{const c=tabs_().find(t=>t.gid===Number(gid));if(!c)throw Error('Select a configured tab.');
+ const current=locked_(()=>{const c=selectTab_(tabs_(),gid);if(!c)throw Error('Select a configured tab.');
   if(values.length&&!c.eligibilityCol)throw Error('Map a customer status column first.');
-  source_(c);saveTab_({...c,mode:'OFF',allowedStatuses:values});return c.gid;
+  source_(c);saveTab_({...c,mode:'OFF',allowedStatuses:values});return gid;
  });
  return enable?managerSetMode('ON',current):'OFF';
 }
 function managerRestoreTrigger(){
  admin_();return locked_(()=>{
   const tabs=tabs_();if(!tabs.length)throw Error('Connect a sheet first.');
-  for(const c of tabs){source_(c);saveTab_({...c,mode:'OFF'})}
-  const id=tabs[0].id,ts=ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()===SEA.handler);
-  const one=ts.find(t=>t.getTriggerSourceId()===id&&t.getEventType()===ScriptApp.EventType.ON_EDIT)||ScriptApp.newTrigger(SEA.handler).forSpreadsheet(id).onEdit().create();
-  ts.filter(t=>t.getUniqueId()!==one.getUniqueId()).forEach(t=>ScriptApp.deleteTrigger(t));
-  for(const c of tabs)saveTab_({...c,mode:'OFF',uid:one.getUniqueId()});
+  // Pause every registered tab before validation or trigger changes; failure remains OFF.
+  for(const c of tabs)saveTab_({...c,mode:'OFF'});
+  for(const c of tabs)source_(c);
+  const ids=new Map();
+  for(const c of tabs)if(!ids.has(c.id))ids.set(c.id,ensureWorkbookTrigger_(c.id));
+  for(const c of tabs)saveTab_({...c,mode:'OFF',uid:ids.get(c.id)});
   return true;
  });
 }

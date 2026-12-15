@@ -1,5 +1,5 @@
 
-/** V4.9.2 private installer. Private settings never belong in the repository. */
+/** V4.12 private installer. Private settings never belong in the repository. */
 const SBR_SETUP_KEY='SBR_SETUP_V48', SBR_ENABLE_KEY='SBR_ENABLE_TAB_V48';
 function sbrSetupInput_(){
  const raw=props_().getProperty(SBR_SETUP_KEY)||props_().getProperty('SBR_SETUP_V47');
@@ -9,7 +9,7 @@ function sbrSetupInput_(){
 function sbrSetupPlan_(config){
  if(!config||typeof config.spreadsheetId!=='string'||!/^[A-Za-z0-9_-]+$/.test(config.spreadsheetId)||!Array.isArray(config.tabs)||!config.tabs.length)throw Error('Invalid workbook or tab configuration.');
  const ss=SpreadsheetApp.openById(config.spreadsheetId),names=new Set(),plans=[];
- if(tabs_().some(c=>c.id!==config.spreadsheetId))throw Error('Use the existing registered workbook; do not create a second installation.');
+ // Additional workbooks are supported; existing mappings and history are retained.
  for(const t of config.tabs){
   if(!t||typeof t.sheet!=='string'||names.has(t.sheet))throw Error('Invalid or duplicate tab name.');
   names.add(t.sheet);
@@ -44,12 +44,12 @@ function setupSystem(){
 function verifySheetSetup(){
  admin_();const all=tabs_(),triggers=ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()===SEA.handler);
  let templateReady=false;try{compose_(message_());templateReady=true}catch(_){}
- const result={version:'4.9.2',templateReady,senderReady:senderReady_(),tabs:all.map(c=>({sheet:c.sheet,mode:c.mode,configured:!needsEligibility_(c)||eligibilityReady_(c),sendCol:c.sendCol,statusCol:c.statusCol,triggerReady:triggers.some(t=>t.getUniqueId()===c.uid)})),triggerCount:triggers.length};
+ const result={version:'4.12',templateReady,senderReady:senderReady_(),tabs:all.map(c=>({sheet:c.sheet,mode:c.mode,configured:!needsEligibility_(c)||eligibilityReady_(c),sendCol:c.sendCol,statusCol:c.statusCol,triggerReady:triggers.some(t=>t.getUniqueId()===c.uid)})),triggerCount:triggers.length};
  console.log(JSON.stringify(result));return result;
 }
 function enableSheetSending(){
- admin_();const name=props_().getProperty(SBR_ENABLE_KEY),c=tabs_().find(t=>t.sheet===name);
+ admin_();const name=props_().getProperty(SBR_ENABLE_KEY),all=tabs_(),named=all.filter(t=>t.sheet===name),c=selectTab_(all,name)||(named.length===1?named[0]:null);
  if(!c||(needsEligibility_(c)&&!eligibilityReady_(c)))throw Error('Set SBR_ENABLE_TAB_V48 to an explicitly reviewed configured tab.');
- return managerSetMode('ON',c.gid);
+ return managerSetMode('ON',tabKey_(c));
 }
 function pauseSheetSending(){return managerPauseAll()}

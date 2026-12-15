@@ -1,0 +1,24 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const src=['Code.gs','ManagerBackend.gs','PrivateMail.gs','SheetsSetup.gs'].map(n=>fs.readFileSync(path.join(__dirname,'../src',n),'utf8')).join('\n');
+const html=fs.readFileSync(path.join(__dirname,'../src/Manager.html'),'utf8');
+new Function(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
+assert.ok(html.includes('uiTabKey(c)'));
+assert.ok(!src.includes('Multiple workbooks are not supported.'));
+new Function('assert',src+String.raw`
+const a={id:'A',gid:0,sheet:'Sheet1',uid:'a',mode:'ON'},b={id:'B',gid:0,sheet:'Sheet1',uid:'b',mode:'OFF'};
+assert.equal(selectTab_([a,b],'A:0'),a);assert.equal(selectTab_([a,b],'B:0'),b);assert.equal(selectTab_([a,b],0),null);
+assert.equal(selectTab_([a],0),a);
+const mk=(id,uid)=>({getHandlerFunction:()=>SEA.handler,getTriggerSourceId:()=>id,getEventType:()=> 'EDIT',getUniqueId:()=>uid});
+let ts=[mk('A','a'),mk('B','b'),mk('A','duplicate')];
+const ScriptApp={EventType:{ON_EDIT:'EDIT'},getProjectTriggers:()=>ts.slice(),deleteTrigger:t=>{ts=ts.filter(x=>x!==t)},newTrigger:()=>({forSpreadsheet:id=>({onEdit:()=>({create:()=>{const t=mk(id,'new-'+id);ts.push(t);return t}})})})};
+assert.equal(triggerReady_(a),false);assert.equal(triggerReady_(b),true);
+assert.equal(ensureWorkbookTrigger_('A'),'a');assert.equal(triggerReady_(a),true);assert.equal(triggerReady_(b),true);
+assert.equal(ensureWorkbookTrigger_('C'),'new-C');assert.equal(ts.length,3);
+const Utilities={formatDate:()=> '2026-12-15'};
+const charts=dashboardCharts_([{id:'A',gid:0,status:'SENT',category:'sent'},{id:'B',gid:0,status:'',category:'pending'}],[a,b]);
+assert.equal(charts.byTab[0].sent,1);assert.equal(charts.byTab[1].pending,1);
+admin_=()=> 'owner@example.invalid';locked_=f=>f();tabs_=()=>[a,b];source_=()=>{};saveTab_=v=>Object.assign(v.id==='A'?a:b,v);
+assert.equal(managerSetMode('OFF','B:0'),'OFF');assert.equal(a.mode,'ON');assert.throws(()=>managerSetMode('OFF',0));
+assert.equal(managerRestoreTrigger(),true);assert.equal(a.mode,'OFF');assert.equal(b.mode,'OFF');assert.equal(a.uid,'a');assert.equal(b.uid,'b');
+`)(assert);
+console.log('V4.12 multi-workbook identity, trigger isolation, dashboard and pause checks passed.');

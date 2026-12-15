@@ -1,4 +1,4 @@
-/** SBR Email Automation V4.11 — manual approval, fixed email content from Sheet or web; one shared send engine. */
+/** SBR Email Automation V4.12 — manual approval, fixed email content from Sheet or web; one shared send engine. */
 const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมลอัตโนมัติ',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','ON']});
 function props_(){return PropertiesService.getScriptProperties()}
 // The web deployment is explicitly MYSELF / USER_DEPLOYING.
@@ -24,6 +24,15 @@ function tabs_(){
  if(tabs.length)return tabs.sort((a,b)=>String(a.sheet).localeCompare(String(b.sheet),'th',{numeric:true}));
  const old=config_();return old?[manualConfig_({...old,mode:'OFF',legacyUpgrade:true})]:[];
 }
+// A GID is only unique inside its own workbook. Numeric legacy callers are accepted only when unambiguous.
+function tabKey_(c){return c.id?String(c.id)+':'+String(c.gid):String(c.gid)}
+function selectTab_(tabs,key){
+ const exact=tabs.filter(c=>tabKey_(c)===String(key));
+ if(exact.length===1)return exact[0];
+ const legacy=tabs.filter(c=>String(c.gid)===String(key));
+ return legacy.length===1?legacy[0]:null;
+}
+function tabLabel_(c){return c.id?c.sheet+' · '+(c.workbookName||String(c.id).slice(-8)):c.sheet}
 function tab_(id,gid){return tabs_().find(c=>c.id===id&&c.gid===Number(gid))||null}
 function saveTab_(c){
  const p=props_(),old=config_();
