@@ -1,0 +1,26 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const src=['Code.gs','ManagerBackend.gs','PrivateMail.gs','SheetsSetup.gs'].map(n=>fs.readFileSync(path.join(__dirname,'../src',n),'utf8')).join('\n');
+const html=fs.readFileSync(path.join(__dirname,'../src/Manager.html'),'utf8');
+new Function(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
+for(const id of ['eligibilityCol','allowedStatuses','pinSender','senderReadiness','tabReadiness'])assert.ok(html.includes('id="'+id+'"'));
+new Function('assert','console',src+String.raw`
+let count=0,verified=true,duplicate=false,values={2:'Demo',4:'demo@example.invalid',10:'allowed',12:false,13:''};
+const c={id:'book',gid:7,localImportVersion:48,mode:'ON',uid:'one',approvers:['owner@example.invalid'],nameCol:2,emailCol:4,eligibilityCol:10,allowedStatuses:['allowed'],sendCol:12,statusCol:13};
+const sh={getLastRow:()=>2,getSheetId:()=>7,getRange:(row,col)=>({getDisplayValue:()=>String(values[col]??''),getValue:()=>values[col],isChecked:()=>values[col]===true,setValue:v=>{values[col]=v}})};
+const SpreadsheetApp={flush:()=>{}},Utilities={getUuid:()=> 'mock',formatDate:()=> 'mock-time'},MailApp={getRemainingDailyQuota:()=>100,sendEmail:()=>{count++}};
+admin_=()=> 'owner@example.invalid';senderReady_=()=>verified;locked_=f=>f();tab_=()=>c;source_=()=>sh;message_=()=>({subject:'Demo',body:'Demo'});duplicateDelivery_=()=>duplicate;
+const approval=()=>({...snapshot_(sh,c,2),id:c.id,gid:c.gid,mode:c.mode});
+const event=()=>({source:{getId:()=>c.id},triggerUid:c.uid,value:'TRUE',oldValue:'FALSE',user:{getEmail:()=>admin_()},range:{getSheet:()=>sh,getNumRows:()=>1,getNumColumns:()=>1,getColumn:()=>12,getRow:()=>2}});
+const reset=()=>{values[12]=false;values[13]='';values[10]='allowed';verified=true;duplicate=false;c.mode='ON'};
+assert.equal(managerApprove(approval()).outcome,'SENT');assert.equal(count,1);
+handleApprovalEdit(event());assert.equal(count,1);
+reset();values[10]='wrong';assert.throws(()=>managerApprove(approval()));assert.equal(values[12],false);
+values[12]=true;assert.equal(handleApprovalEdit(event()),'INELIGIBLE_STATUS');assert.equal(count,1);
+reset();const old=approval();values[10]='changed';assert.throws(()=>managerApprove(old));assert.equal(count,1);
+reset();verified=false;assert.throws(()=>managerApprove(approval()));values[12]=true;assert.equal(handleApprovalEdit(event()),'SENDER_NOT_VERIFIED');assert.equal(count,1);
+reset();values[12]=true;assert.equal(handleApprovalEdit(event()),'SENT');assert.equal(count,2);assert.throws(()=>managerApprove(approval()));
+reset();duplicate=true;assert.equal(managerApprove(approval()).outcome,'DUPLICATE_DELIVERY');assert.equal(count,2);
+reset();c.mode='OFF';assert.throws(()=>managerApprove(approval()));values[12]=true;assert.equal(handleApprovalEdit(event()),'DISABLED');assert.equal(count,2);
+assert.deepEqual(normalizeAllowedStatuses_([' allowed ','allowed']),['allowed']);assert.throws(()=>normalizeAllowedStatuses_([]));
+`)(assert,{log:()=>{}});
+console.log('V4.8 unified mock delivery, eligibility, sender, UI and duplicate checks passed.');
