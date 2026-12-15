@@ -1,6 +1,6 @@
 {
-  "name": "sbr-discord-email-manager",
-  "version": "4.8.0",
+  "name": "sbr-email-automation",
+  "version": "4.9.2",
   "private": true,
   "scripts": {
     "setup": "node scripts/setup-sheets.cjs",
