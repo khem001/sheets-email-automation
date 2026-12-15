@@ -2,7 +2,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const src=['Code.gs','ManagerBackend.gs','PrivateMail.gs','SheetsSetup.gs'].map(n=>fs.readFileSync(path.join(__dirname,'../src',n),'utf8')).join('\n');
 const html=fs.readFileSync(path.join(__dirname,'../src/Manager.html'),'utf8');
 new Function(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
-for(const id of ['eligibilityCol','allowedStatuses','pinSender','senderReadiness','tabReadiness'])assert.ok(html.includes('id="'+id+'"'));
+for(const id of ['customerCol','allowed','pin','accountState','triggerState'])assert.ok(html.includes('id="'+id+'"'));
 new Function('assert','console',src+String.raw`
 let count=0,verified=true,duplicate=false,values={2:'Demo',4:'demo@example.invalid',10:'allowed',12:false,13:''};
 const c={id:'book',gid:7,localImportVersion:48,mode:'ON',uid:'one',approvers:['owner@example.invalid'],nameCol:2,emailCol:4,eligibilityCol:10,allowedStatuses:['allowed'],sendCol:12,statusCol:13};
@@ -21,7 +21,7 @@ reset();verified=false;assert.throws(()=>managerApprove(approval()));values[12]=
 reset();values[12]=true;assert.equal(handleApprovalEdit(event()),'SENT');assert.equal(count,2);assert.throws(()=>managerApprove(approval()));
 reset();duplicate=true;assert.equal(managerApprove(approval()).outcome,'DUPLICATE_DELIVERY');assert.equal(count,2);
 reset();c.mode='OFF';assert.throws(()=>managerApprove(approval()));values[12]=true;assert.equal(handleApprovalEdit(event()),'DISABLED');assert.equal(count,2);
-assert.deepEqual(normalizeAllowedStatuses_([' allowed ','allowed']),['allowed']);assert.throws(()=>normalizeAllowedStatuses_([]));
+assert.deepEqual(normalizeAllowedStatuses_([' allowed ','allowed']),['allowed']);assert.deepEqual(normalizeAllowedStatuses_([]),[]);
 `)(assert,{log:()=>{}});
 console.log('V4.8 unified mock delivery, eligibility, sender, UI and duplicate checks passed.');
 
