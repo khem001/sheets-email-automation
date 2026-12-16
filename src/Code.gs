@@ -147,11 +147,13 @@ function handleApprovalEdit(e){
  const select=()=>e.source?tab_(e.source.getId(),e.range.getSheet().getSheetId()):null;
  const initial=select();if(!eventMatches_(e,initial))return;
  const row=e.range.getRow(),actor=eventActor_(e),sh0=source_(initial,e.source),expected=snapshot_(sh0,initial,row);
- if(!expected.checked||expected.legacySent||!retryable_(expected.status))return;
+ if(!expected.checked)return 'NOT_APPROVED';
+ if(expected.legacySent||!retryable_(expected.status))return 'ALREADY_PROCESSED_OR_REVIEW';
  return locked_(()=>{
   const c=select();if(!eventMatches_(e,c))return;
   const sh=source_(c,e.source),current=snapshot_(sh,c,row);
-  if(!current.checked||current.legacySent||!retryable_(current.status))return;
+  if(!current.checked)return 'NOT_APPROVED';
+  if(current.legacySent||!retryable_(current.status))return 'ALREADY_PROCESSED_OR_REVIEW';
   if(!sameSnapshot_(expected,current)||['nameCol','emailCol','sendCol','statusCol','eligibilityCol','legacySentCol'].some(k=>initial[k]!==c[k]))throw Error('ข้อมูลเปลี่ยนระหว่างรอ · ยังไม่ได้ส่ง ตรวจสอบแล้วติ๊กใหม่');
   return sendApprovedRow_(sh,c,row,actor,current);
  },true);
