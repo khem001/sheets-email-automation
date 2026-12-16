@@ -6,9 +6,9 @@ for(const id of ['customerCol','allowed','pin','accountState','triggerState'])as
 new Function('assert','console',src+String.raw`
 let count=0,verified=true,duplicate=false,values={2:'Demo',4:'demo@example.invalid',10:'allowed',12:false,13:''};
 const c={id:'book',gid:7,localImportVersion:48,mode:'ON',uid:'one',approvers:['owner@example.invalid'],nameCol:2,emailCol:4,eligibilityCol:10,allowedStatuses:['allowed'],sendCol:12,statusCol:13};
-const sh={getLastRow:()=>2,getSheetId:()=>7,getRange:(row,col)=>({getDisplayValue:()=>String(values[col]??''),getValue:()=>values[col],isChecked:()=>values[col]===true,setValue:v=>{values[col]=v}})};
+const sh={getLastRow:()=>2,getSheetId:()=>7,getRange:(row,col)=>({getDisplayValue:()=>String(values[col]??''),getValue:()=>values[col],isChecked:()=>values[col]===true,setNote:()=>{},setValue:v=>{values[col]=v}})};
 const SpreadsheetApp={flush:()=>{}},Utilities={getUuid:()=> 'mock',formatDate:()=> 'mock-time'},MailApp={getRemainingDailyQuota:()=>100,sendEmail:()=>{count++}};
-admin_=()=> 'owner@example.invalid';senderReady_=()=>verified;locked_=f=>f();tab_=()=>c;source_=()=>sh;message_=()=>({subject:'Demo',body:'Demo'});duplicateDelivery_=()=>duplicate;
+admin_=()=> 'owner@example.invalid';senderReady_=()=>verified;locked_=f=>f();tab_=()=>c;source_=()=>sh;message_=()=>({subject:'Demo',body:'Demo'});duplicateDelivery_=()=>duplicate;gmailGate_=()=>'';gmailRaw_=()=> 'raw';gmailSendTransport_=()=>{count++;return {id:'m',threadId:'t'}};
 const approval=()=>({...snapshot_(sh,c,2),id:c.id,gid:c.gid,mode:c.mode});
 const event=()=>({source:{getId:()=>c.id},triggerUid:c.uid,value:'TRUE',oldValue:'FALSE',user:{getEmail:()=>admin_()},range:{getSheet:()=>sh,getNumRows:()=>1,getNumColumns:()=>1,getColumn:()=>12,getRow:()=>2}});
 const reset=()=>{values[12]=false;values[13]='';values[10]='allowed';verified=true;duplicate=false;c.mode='ON'};
@@ -31,7 +31,7 @@ const store={};const p={getProperty:k=>store[k]||null,setProperty:(k,v)=>{store[
 const Session={getEffectiveUser:()=>({getEmail:()=>account})},MailApp={getRemainingDailyQuota:()=>quota};
 const c={gid:7,sheet:'QA',mode:'OFF',eligibilityCol:10,allowedStatuses:['allowed']};
 props_=()=>p;tabs_=()=>[c];locked_=f=>f();saveTab_=v=>Object.assign(c,v);
-source_=()=>{if(!sourceOk)throw Error('mapping')};message_=()=>{if(!templateOk)throw Error('template');return {subject:'Demo',body:'Demo'}};triggerReady_=()=>triggerOk;
+source_=()=>{if(!sourceOk)throw Error('mapping')};message_=()=>{if(!templateOk)throw Error('template');return {subject:'Demo',body:'Demo'}};triggerReady_=()=>triggerOk;gmailGate_=()=>quota<1?'GMAIL_LIMIT':'';
 assert.throws(()=>managerSetMode('ON',7));
 assert.throws(()=>managerPinSender('different@example.invalid'));
 assert.equal(managerPinSender(account),true);assert.equal(senderReady_(),true);

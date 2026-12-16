@@ -1,5 +1,5 @@
 /** Private Discord email console. All public endpoints authenticate the installer. */
-function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.12.1 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
+function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.13 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
 function sheetId_(url){const m=String(url).trim().match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)(?:\/|$)/);if(!m)throw Error('Use a Google Sheets link.');return m[1]}
 function getSheet_(id,gid){const ss=SpreadsheetApp.openById(id),sh=ss.getSheets().find(s=>s.getSheetId()===Number(gid));if(!sh)throw Error('Sheet not found.');return sh}
 function headers_(sh){return sh.getLastColumn()?sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(x=>x.trim()):[]}
@@ -122,7 +122,7 @@ function managerState(view,offset,filters){
  admin_();const tabs=tabs_(),publicTabs=tabs.map(publicTab_);
  if(view==='editor')return managerEditorState_();
  if(view==='settings'||view==='sheets')return {connected:!!tabs.length,tabs:publicTabs,detached:registeredTabs_().filter(c=>c.detached).map(publicTab_),connection:publicTabs[0]||null,mode:'OFF',...(view==='settings'?{readiness:readiness_()}: {})};
- if(!tabs.length)return {connected:false,tabs:[]};
+ if(!tabs.length)return {connected:false,tabs:[],...(view==='dashboard'?{usage:gmailUsage_()}: {})};
  if(!['dashboard','recipients'].includes(view))throw Error('Unknown view.');
  const target=String(filters?.tab??'all'),selected=target==='all'?tabs:[selectTab_(tabs,target)].filter(Boolean);
  if(!selected.length)throw Error('Tab selection changed. Choose a configured tab.');
@@ -159,7 +159,7 @@ function managerState(view,offset,filters){
  for(const row of selectedRows){const key=emailKey_(row.email);const archived=archivedOther_(auditIndex.get(key)||[],row,row.row,row.email);row.duplicate=(freq.get(key)||0)>1||archived;row.duplicateDelivery=((freq.get(key)||0)>1&&delivered.has(key)||archived)&&!row.legacySent&&retryable_(row.status);if(row.duplicateDelivery){row.locked=true;row.category='review'}summary.total++;summary[row.category]++;if(row.duplicate)summary.duplicate++;if(row.invalid)summary.invalid++}
  checkReadTime_(deadline);
  const base={connected:true,tabs:publicTabs,mode:selected.length===1?selected[0].mode:'MULTI',sheet:selected.map(tabLabel_).join(', '),summary,duplicateScope:crossTab?'all':'selected'};
- if(view==='dashboard')return {...base,quota:MailApp.getRemainingDailyQuota(),total:summary.total,charts:dashboardCharts_(selectedRows,selected)};
+ if(view==='dashboard')return {...base,usage:gmailUsage_(),total:summary.total,charts:dashboardCharts_(selectedRows,selected)};
  const filtered=filterRows_(selectedRows,f),total=filtered.length;checkReadTime_(deadline);
  offset=Math.max(0,Math.floor((Number(offset)||0)/f.size)*f.size);offset=Math.min(offset,Math.max(0,Math.floor((total-1)/f.size)*f.size));
  const items=filtered.slice(offset,offset+f.size);
@@ -189,7 +189,7 @@ function managerSaveMessage(m){
 }
 function managerSetMode(mode,gid){
  admin_();return locked_(()=>{const tabs=tabs_(),c=selectTab_(tabs,gid);if(!c)throw Error('Select a configured tab.');if(!SEA.modes.includes(mode))throw Error('Invalid mode.');
-  if(mode!=='OFF'){if(c.legacyUpgrade)throw Error('Reconnect tab after upgrading.');if(needsEligibility_(c)&&!eligibilityReady_(c))throw Error('Configure allowed customer statuses first.');if(!senderReady_())throw Error('Confirm the sender account first.');source_(c);const m=message_();compose_(m);if(m.followup)assertSequenceService_();if(!triggerReady_(c))throw Error('Reconnect to restore the workbook edit trigger.');if(MailApp.getRemainingDailyQuota()<(m.followup?2:1))throw Error('Daily mail quota is exhausted.');}
+  if(mode!=='OFF'){if(c.legacyUpgrade)throw Error('Reconnect tab after upgrading.');if(needsEligibility_(c)&&!eligibilityReady_(c))throw Error('Configure allowed customer statuses first.');if(!senderReady_())throw Error('Confirm the sender account first.');source_(c);const m=message_();compose_(m);const gate=gmailGate_();if(gate)throw Error(gate==='GMAIL_AUTH_REQUIRED'?'Gmail authorization required. Run checkGmailService.':'Gmail limit: temporarily paused.');if(!triggerReady_(c))throw Error('Reconnect to restore the workbook edit trigger.');}
   saveTab_({...c,mode});return mode;
  });
 }
@@ -277,7 +277,7 @@ function triggerReady_(c){
 }
 function readiness_(){
  const account=admin_(),expected=props_().getProperty('SBR_SENDER_EMAIL')||'';
- let templateReady=false;try{const m=message_();compose_(m);if(m.followup)assertSequenceService_();templateReady=true}catch(_){}
+ let templateReady=false;try{const m=message_();compose_(m);templateReady=true}catch(_){}
  const tabs=tabs_().map(c=>{
   let sourceReady=false,triggerReady=false;
   try{source_(c);sourceReady=true}catch(_){}
@@ -285,7 +285,7 @@ function readiness_(){
   return {id:c.id,gid:c.gid,sheet:c.sheet,sourceReady,triggerReady,triggerVersion:c.triggerVersion||0,eligibilityReady:!needsEligibility_(c)||eligibilityReady_(c)};
  });
  const activeIds=new Set(tabs.map(c=>c.id)),managed=managedTriggers_();
- return {account,expected,senderReady:senderReady_(),templateReady,quota:MailApp.getRemainingDailyQuota(),tabs,triggerCount:managed.length,orphanCount:managed.filter(t=>!activeIds.has(t.getTriggerSourceId())).length};
+ return {account,expected,senderReady:senderReady_(),templateReady,gmailReady:gmailAuthorizationReady_(),gmailBlock:gmailBlock_(),tabs,triggerCount:managed.length,orphanCount:managed.filter(t=>!activeIds.has(t.getTriggerSourceId())).length};
 }
 function managerPinSender(expected){
  const actor=admin_();

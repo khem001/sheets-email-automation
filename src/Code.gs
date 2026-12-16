@@ -1,4 +1,4 @@
-/** SBR Email Automation V4.12.1 — manual approval, fixed email content from Sheet or web; one shared send engine. */
+/** SBR Email Automation V4.13 — manual approval, fixed email content from Sheet or web; one shared send engine. */
 const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมลอัตโนมัติ',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','ON']});
 function props_(){return PropertiesService.getScriptProperties()}
 // The web deployment is explicitly MYSELF / USER_DEPLOYING.
@@ -112,7 +112,7 @@ function source_(c,workbook){
 const SHEET_STATUS_LABELS={DISABLED:'ระบบปิด (DISABLED)',DUPLICATE_DELIVERY:'เคยส่งแล้ว (DUPLICATE_DELIVERY)',INELIGIBLE_STATUS:'สถานะไม่อนุญาต (INELIGIBLE_STATUS)',FIRST_SENT:'ส่งฉบับแรกแล้ว (FIRST_SENT)',FOLLOWUP_SENDING:'กำลังส่งฉบับที่สอง (FOLLOWUP_SENDING)',FOLLOWUP_REVIEW:'ตรวจสอบฉบับที่สอง (FOLLOWUP_REVIEW)'};
 function statusCode_(s){const raw=String(s||'').split(' | ')[0].trim();return Object.keys(SHEET_STATUS_LABELS).find(k=>SHEET_STATUS_LABELS[k]===raw)||raw}
 function statusValue_(code){return (SHEET_STATUS_LABELS[code]||code)+' | '+stamp_()}
-function retryable_(s){return ['','RETRY_READY','DISABLED','DRY_RUN_OK','TEST_SENT','INVALID_RECIPIENT','INVALID_TEMPLATE','QUOTA_EXHAUSTED','APPROVER_NOT_VERIFIED','ROW_CHANGED','DUPLICATE_DELIVERY','DUPLICATE_CHECK_FAILED','INELIGIBLE_STATUS','SENDER_NOT_VERIFIED'].includes(statusCode_(s))}
+function retryable_(s){return ['','RETRY_READY','GMAIL_AUTH_REQUIRED','GMAIL_LIMIT','DISABLED','DRY_RUN_OK','TEST_SENT','INVALID_RECIPIENT','INVALID_TEMPLATE','QUOTA_EXHAUSTED','APPROVER_NOT_VERIFIED','ROW_CHANGED','DUPLICATE_DELIVERY','DUPLICATE_CHECK_FAILED','INELIGIBLE_STATUS','SENDER_NOT_VERIFIED'].includes(statusCode_(s))}
 function snapshot_(sh,c,row){
  return {row,name:sh.getRange(row,c.nameCol).getDisplayValue(),email:sh.getRange(row,c.emailCol).getDisplayValue(),eligibility:c.eligibilityCol?sh.getRange(row,c.eligibilityCol).getDisplayValue().trim():'',checked:sh.getRange(row,c.sendCol).isChecked()===true,status:sh.getRange(row,c.statusCol).getDisplayValue(),legacySent:!!(c.legacySentCol&&sh.getRange(row,c.legacySentCol).getValue()!=='')};
 }
@@ -146,17 +146,13 @@ function sendApprovedRow_(sh,c,row,actor,expected){
  if(needsEligibility_(c)&&!eligibilityAllowed_(c,before.eligibility))return fail('INELIGIBLE_STATUS');
  const email=before.email.trim();
  if(!validEmail_(email))return fail('INVALID_RECIPIENT');
- let m,msg,raw;try{m=message_();msg=compose_(m);if(m.followup){assertSequenceService_();raw=gmailRaw_(msg,email,admin_());}}catch(_){return fail('INVALID_TEMPLATE')}
+ const gate=gmailGate_();if(gate)return fail(gate);
+ let m,msg,raw;try{m=message_();msg=compose_(m);raw=gmailRaw_(msg,email,admin_());}catch(e){gmailDiagnostic_('prepare',e);return fail('INVALID_TEMPLATE')}
  try{if(duplicateDelivery_(c,row,email))return fail('DUPLICATE_DELIVERY')}catch(_){return fail('DUPLICATE_CHECK_FAILED')}
- if(MailApp.getRemainingDailyQuota()<(m.followup?2:1))return fail('QUOTA_EXHAUSTED');
+
  if(!sameSnapshot_(before,snapshot_(sh,c,row)))throw Error('Row changed during checks. Review row and checkbox. No email sent.');
  record('SENDING');SpreadsheetApp.flush();
- if(m.followup)return startSequence_(sh,c,row,email,m,raw);
- try{
-  MailApp.sendEmail({...msg,to:email});
-  const result=record('SENT');
-  SpreadsheetApp.flush();return result;
- }catch(_){try{record('REVIEW_REQUIRED');SpreadsheetApp.flush()}catch(_){}throw Error('Delivery uncertain. Review sender mailbox. Never retry automatically.')}
+ return startSequence_(sh,c,row,email,m,raw);
 }
 function runSelfTests(){
  admin_();
@@ -211,14 +207,75 @@ function gmailRaw_(msg,email,sender,parentId){
  const raw='From: '+sender+'\r\nTo: '+email+'\r\nSubject: '+mimeWords_((parentId?'Re: ':'')+msg.subject)+'\r\nMIME-Version: 1.0\r\n'+(parentId?'In-Reply-To: '+parentId+'\r\nReferences: '+parentId+'\r\n':'')+body+'\r\n';
  return Utilities.base64EncodeWebSafe(Utilities.newBlob(raw).getBytes());
 }
+// Compact hourly buckets, minute resolution; independent of row status and reset audit.
+const GMAIL_USAGE_PREFIX='GMAIL_USAGE_V413:',GMAIL_USAGE_START='GMAIL_USAGE_START_V413',GMAIL_BLOCK_KEY='GMAIL_BLOCK_V413';
+const GMAIL_SCOPES=['https://www.googleapis.com/auth/gmail.send','https://www.googleapis.com/auth/gmail.metadata'];
+function gmailAuthorizationReady_(){
+ try{assertSequenceService_();return ScriptApp.getAuthorizationInfo(ScriptApp.AuthMode.FULL,GMAIL_SCOPES).getAuthorizationStatus()===ScriptApp.AuthorizationStatus.NOT_REQUIRED}catch(_){return false}
+}
+function gmailBlock_(now=Date.now()){
+ const raw=props_().getProperty(GMAIL_BLOCK_KEY);if(!raw)return null;
+ const b=JSON.parse(raw);if(!Number.isFinite(b.until)||!b.kind)throw Error('Invalid Gmail limit state.');
+ return b.until>now?b:null;
+}
+function gmailGate_(){
+ if(!gmailAuthorizationReady_())return 'GMAIL_AUTH_REQUIRED';
+ return gmailBlock_()?'GMAIL_LIMIT':'';
+}
+function gmailFailureKind_(error){
+ const s=String(error?.message||error||'');
+ if(/insufficient.*(?:scope|permission)|permission.*(?:required|denied)|not authorized|unauthenticated|\b401\b|authorization is required/i.test(s))return 'AUTH';
+ if(/mail sending|daily.*(?:limit|quota)|sending limit/i.test(s))return 'DAILY_LIMIT';
+ if(/\b429\b|rate.?limit|quota exceeded|resource exhausted|too many requests/i.test(s))return 'RATE_LIMIT';
+ return 'UNCERTAIN';
+}
+function recordGmailFailure_(error,now=Date.now()){
+ const kind=gmailFailureKind_(error);
+ if(kind==='DAILY_LIMIT'||kind==='RATE_LIMIT'){
+  // Local cooldown only, not a claim of Google's reset time. Never auto-send.
+  const old=gmailBlock_(now),until=Math.max(old?.until||0,now+(kind==='DAILY_LIMIT'?60:5)*60000);
+  props_().setProperty(GMAIL_BLOCK_KEY,JSON.stringify({kind,until,at:now}));
+ }
+ return kind;
+}
+function usageBucket_(raw){
+ if(!raw)return Array(60).fill(0);
+ const v=JSON.parse(raw);
+ if(!Array.isArray(v)||v.length!==60||v.some(n=>!Number.isSafeInteger(n)||n<0))throw Error('Invalid Gmail usage bucket.');
+ return v;
+}
+function recordGmailAccepted_(now=Date.now()){
+ const p=props_(),hour=Math.floor(now/3600000),minute=Math.floor(now/60000)%60,key=GMAIL_USAGE_PREFIX+hour,values=usageBucket_(p.getProperty(key));
+ // Mark start before counting; if persistence fails, delivery remains review-required.
+ if(!p.getProperty(GMAIL_USAGE_START))p.setProperty(GMAIL_USAGE_START,String(now));
+ values[minute]++;p.setProperty(key,JSON.stringify(values));
+ // At most one cleanup per new hour; retain 15 days of daily history.
+ if(values.reduce((n,v)=>n+v,0)===1){
+  for(const k of Object.keys(p.getProperties()))if(k.startsWith(GMAIL_USAGE_PREFIX)&&Number(k.slice(GMAIL_USAGE_PREFIX.length))<hour-24*15)p.deleteProperty(k);
+ }
+}
+function gmailUsage_(now=Date.now()){
+ const p=props_(),all=p.getProperties(),daily={},minuteNow=Math.floor(now/60000),first=minuteNow-1439;
+ let last24=0;for(const k of Object.keys(all)){
+  if(!k.startsWith(GMAIL_USAGE_PREFIX))continue;
+  const hour=Number(k.slice(GMAIL_USAGE_PREFIX.length));if(!Number.isSafeInteger(hour))throw Error('Invalid usage key.');
+  const values=usageBucket_(all[k]);
+  for(let i=0;i<60;i++){const n=values[i],minute=hour*60+i;if(!n||minute>minuteNow)continue;if(minute>=first)last24+=n;const day=new Date(minute*60000+7*3600000).toISOString().slice(0,10);daily[day]=(daily[day]||0)+n}
+ }
+ return {accepted24h:last24,daily,startedAt:Number(all[GMAIL_USAGE_START]||0)||null,checkedAt:now,remaining:null,block:gmailBlock_(now),resolution:'minute'};
+}
 const GMAIL_RAW_JSON_LIMIT=4*1024*1024;
 function gmailSendTransport_(raw,threadId){
  const resource=threadId?{threadId}:{};
- if(raw.length>GMAIL_RAW_JSON_LIMIT){
-  const blob=Utilities.newBlob(Utilities.base64DecodeWebSafe(raw),'message/rfc822','message.eml');
-  return Gmail.Users.Messages.send(resource,'me',blob);
- }
- return Gmail.Users.Messages.send({...resource,raw},'me');
+ let sent;
+ try{
+  if(raw.length>GMAIL_RAW_JSON_LIMIT){
+   const blob=Utilities.newBlob(Utilities.base64DecodeWebSafe(raw),'message/rfc822','message.eml');
+   sent=Gmail.Users.Messages.send(resource,'me',blob);
+  }else sent=Gmail.Users.Messages.send({...resource,raw},'me');
+ }catch(e){recordGmailFailure_(e);throw e}
+ if(sent?.id)recordGmailAccepted_();
+ return sent;
 }
 function gmailDiagnostic_(stage,error,raw){
  const safe=String(error?.message||error||'Unknown error').replace(/[\w.+-]+@[\w.-]+/g,'[email]').replace(/Bearer\s+\S+/gi,'Bearer [redacted]').replace(/[A-Za-z0-9+/_=-]{48,}/g,'[redacted]').replace(/[\r\n]+/g,' ').slice(0,350);
@@ -248,7 +305,9 @@ function startSequence_(sh,c,row,email,m,raw){
   const sent=gmailSendTransport_(raw);
   if(!sent||!sent.id||!sent.threadId)throw Error('Gmail receipt unavailable.');
   r={version:1,id:String(sent.id),threadId:String(sent.threadId),email,sender,templateHash:m.hash,workbook:c.id,gid:c.gid,row,firstAt:stamp_()};
-  stage='first-receipt-write';status.setNote(JSON.stringify(r));sequenceRecord_(status,'FIRST_SENT');
+  stage='first-receipt-write';status.setNote(JSON.stringify(r));
+  if(!m.followup){sequenceRecord_(status,'SENT');return 'SENT'}
+  sequenceRecord_(status,'FIRST_SENT');
  }catch(e){const reason=gmailDiagnostic_(stage,e,raw);sequenceReview_(status,'REVIEW_REQUIRED');throw Error('ผลการส่งฉบับแรกไม่แน่นอน ตรวจสอบ Gmail ก่อน ห้ามส่งซ้ำ · '+stage+': '+reason);}
  return finishSequence_(sh,c,row,m,r);
 }
@@ -256,7 +315,7 @@ function finishSequence_(sh,c,row,m,r){
  const status=sh.getRange(row,c.statusCol),before=snapshot_(sh,c,row);
  if(statusCode_(before.status)!=='FIRST_SENT'||!before.checked||before.legacySent||c.mode!=='ON'||before.email.trim()!==r.email||r.sender!==admin_()||r.templateHash!==m.hash||r.workbook!==c.id||r.gid!==c.gid||r.row!==row||!m.followup)throw Error('หลักฐานหรือแม่แบบเปลี่ยน ตรวจสอบ Gmail; ไม่ส่งซ้ำ');
  if(needsEligibility_(c)&&!eligibilityAllowed_(c,before.eligibility))throw Error('สถานะลูกค้าไม่อนุญาต');
- if(MailApp.getRemainingDailyQuota()<1)return 'FIRST_SENT';
+ if(gmailGate_())return 'FIRST_SENT';
  let raw;
  try{
   assertSequenceService_();
