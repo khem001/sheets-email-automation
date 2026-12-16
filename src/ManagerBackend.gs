@@ -435,6 +435,20 @@ function migrationParse_(raw){
  const auditKeys=new Set(),audits=v.audits.map(entry=>{const a=migrationAudit_(entry);if(auditKeys.has(a.key))throw Error('Duplicate audit key.');auditKeys.add(a.key);return a});
  return {hash:doc.sha256,sourceAccount:v.sourceAccount,exportedAt:v.exportedAt,tabs,audits};
 }
+function migrationProof_(records,audits){
+ const tabs=records.map(r=>({mapping:r.mapping,evidenceHash:migrationHash_(JSON.stringify(r.evidence))})).sort((a,b)=>tabKey_(a.mapping).localeCompare(tabKey_(b.mapping)));
+ const sorted=audits.slice().sort((a,b)=>a.key.localeCompare(b.key));
+ return migrationHash_(JSON.stringify({tabs,audits:sorted}));
+}
+function migrationCurrentProof_(){
+ const deadline=readDeadline_(),books=new Map(),p=props_(),all=p.getProperties();
+ const records=registeredTabs_().map(c=>{
+  const mapping=migrationLiveMapping_(c);if(!books.has(c.id))books.set(c.id,SpreadsheetApp.openById(c.id));
+  return {mapping,evidence:migrationEvidence_(mapping,deadline,books.get(c.id))};
+ });
+ const audits=Object.keys(all).filter(k=>k.startsWith(RETRY_AUDIT_PREFIX)).map(key=>migrationAudit_({key,value:all[key]}));
+ return migrationProof_(records,audits);
+}
 function migrationVerify_(backup){
  const deadline=readDeadline_(),books=new Map();
  for(const record of backup.tabs){
@@ -473,7 +487,7 @@ function managerImportMigration(raw,confirmed){
   p.setProperty(MIGRATION_KEY,JSON.stringify({phase:'importing',hash:backup.hash,sourceAccount:backup.sourceAccount}));
   p.setProperties(writes,false);
   const verify=p.getProperties();if(Object.keys(writes).some(k=>verify[k]!==writes[k]))throw Error('Import verification failed. Retry the same backup.');
-  p.setProperty(MIGRATION_KEY,JSON.stringify({phase:'prepare',hash:backup.hash,sourceAccount:backup.sourceAccount}));
+  p.setProperty(MIGRATION_KEY,JSON.stringify({phase:'prepare',hash:backup.hash,sourceAccount:backup.sourceAccount,proof:migrationProof_(backup.tabs,backup.audits)}));
   return {tabs:backup.tabs.length,audits:backup.audits.length,mode:'OFF'};
  });
 }
@@ -481,6 +495,7 @@ function managerPrepareMigration(confirmed){
  const actor=admin_();if(confirmed!==true)throw Error('Confirm the new account and old project shutdown.');
  return locked_(()=>{
   migrationIdle_();const state=migrationStatus_();if(!state||state.phase!=='prepare')throw Error('Import backup first.');
+  if(!state.proof||migrationCurrentProof_()!==state.proof)throw Error('ประวัติหรือการเชื่อมต่อเปลี่ยนหลังนำเข้า · ยังไม่เปิดส่ง ติดต่อผู้ดูแลเพื่อแก้ไขข้อมูลให้ตรงกับ Backup');
   const all=tabs_(),books=new Map(),prepared=[];
   // Validate all original sheets and edit access before any protection/trigger changes.
   for(const c of all){
