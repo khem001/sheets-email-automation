@@ -3,7 +3,7 @@ const src=['Code.gs','ManagerBackend.gs','PrivateMail.gs','SheetsSetup.gs'].map(
 new Function('assert','console',src+String.raw`
 const c={id:'A',gid:1,mode:'ON',approvers:['owner@example.invalid'],nameCol:2,emailCol:4,sendCol:5,statusCol:6};
 let values={2:'QA',4:'qa@example.invalid',5:true,6:'REVIEW_REQUIRED | old'},note='{"id":"old-receipt"}',store={},failStore=false,serial=0,sends=0;
-const p={getProperties:()=>({...store}),setProperty:(k,v)=>{if(failStore)throw Error('quota');store[k]=v}};
+const p={getProperty:k=>store[k]??null,getProperties:()=>({...store}),setProperty:(k,v)=>{if(failStore)throw Error('quota');store[k]=v}};
 const sh={getLastRow:()=>2,getRange:(row,col)=>({getDisplayValue:()=>String(values[col]??''),getValue:()=>values[col],isChecked:()=>values[col]===true,setValue:v=>{values[col]=v},getNote:()=>note,clearNote:()=>{note=''}})};
 const Utilities={getUuid:()=>String(++serial),newBlob:s=>({getBytes:()=>({length:s.length})}),formatDate:()=> 'mock'};
 const SpreadsheetApp={flush:()=>{}},MailApp={sendEmail:()=>{sends++}};

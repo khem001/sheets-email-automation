@@ -355,7 +355,7 @@ function finishSequence_(sh,c,row,m,r){
 
 // V4.14 durable, explicitly approved FIFO. No recurring trigger, no automatic retry of a claimed job.
 // Queue properties are private; no customer list or mail assets are copied into them.
-const QUEUE_PREFIX='SBR_Q414:',QUEUE_ACTIVE='SBR_Q414_ACTIVE',QUEUE_WAKE='runEmailQueue';
+const QUEUE_PREFIX='SBR_Q414:',QUEUE_ACTIVE='SBR_Q414_ACTIVE',QUEUE_TIMER='SBR_Q414_TIMER',QUEUE_WAKE='runEmailQueue';
 const QUEUE_MAX=100,QUEUE_LEASE_MS=7*60000,QUEUE_JOB_MAX=2400;
 let queueWorkerContext_=false;
 function queueKey_(c,row){return QUEUE_PREFIX+c.id+':'+c.gid+':'+row}
@@ -369,10 +369,12 @@ function queueJobs_(){
 }
 function queueJob_(key){const raw=props_().getProperty(key);return raw?JSON.parse(raw):null}
 function queueTimers_(){return ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()===QUEUE_WAKE&&t.getEventType()===ScriptApp.EventType.CLOCK)}
-function queueClearTimers_(){for(const t of queueTimers_())ScriptApp.deleteTrigger(t)}
+function queueClearTimers_(){for(const t of queueTimers_())ScriptApp.deleteTrigger(t);props_().deleteProperty(QUEUE_TIMER)}
 function queueSchedule_(delay=1000){
- if(queueTimers_().length)return;
- ScriptApp.newTrigger(QUEUE_WAKE).timeBased().after(Math.max(1000,delay)).create();
+ const timers=queueTimers_(),p=props_(),expected=p.getProperty(QUEUE_TIMER);
+ if(expected&&timers.some(t=>t.getUniqueId()===expected))return;
+ queueClearTimers_();const timer=ScriptApp.newTrigger(QUEUE_WAKE).timeBased().after(Math.max(1000,delay)).create();
+ p.setProperty(QUEUE_TIMER,timer.getUniqueId());
 }
 function queueTemplateToken_(){
  const cfg=privateMailConfig_();if(cfg)return 'private:'+cfg.hash;
@@ -383,7 +385,7 @@ function queueMapping_(c){return ['nameCol','emailCol','sendCol','statusCol','el
 function queueLiveTab_(c){const live=tab_(c.id,c.gid);return !!live&&live.mode==='ON'&&queueMapping_(live)===queueMapping_(c)}
 function queueStatus_(){
  const active=queueActive_(),jobs=queueJobs_();
- return {pending:jobs.filter(j=>!active||j.key!==active.key).length,active:!!active,stale:!!active&&active.until<=Date.now(),scheduled:queueTimers_().length>0,blocked:!!gmailBlock_()};
+ return {pending:jobs.filter(j=>!active||j.key!==active.key).length,active:!!active,stale:!!active&&active.until<=Date.now(),scheduled:queueTimers_().length>0,blocked:!!gmailGate_()};
 }
 function enqueueApproved_(sh,c,row,actor,current){return queueEnqueue_(sh,c,row,actor,current,'first')}
 function enqueueFollowup_(sh,c,row,actor,current){return queueEnqueue_(sh,c,row,actor,current,'reply')}
@@ -401,8 +403,8 @@ function queueEnqueue_(sh,c,row,actor,current,kind){
  if(kind==='reply'&&statusCode_(current.status)!=='FIRST_SENT')throw Error('ตรวจสอบหลักฐานฉบับแรกก่อน');
  if(queueJobs_().length>=QUEUE_MAX)return fail('QUEUE_FULL');
  const gate=gmailGate_();if(gate)return fail(gate);
- const template=queueTemplateToken_(),queuedStatus=kind==='first'?statusValue_('QUEUED'):current.status;
- const j={key,token:Utilities.getUuid(),id:c.id,gid:c.gid,row,actor,kind,at:Date.now(),mapping:queueMapping_(c),template,snapshot:{...current,status:queuedStatus}};
+ const template=queueTemplateToken_(),token=Utilities.getUuid(),queuedStatus=kind==='first'?statusValue_('QUEUED')+' | '+token:current.status;
+ const j={key,token,id:c.id,gid:c.gid,row,actor,kind,at:Date.now(),mapping:queueMapping_(c),template,snapshot:{...current,status:queuedStatus}};
  const serialized=JSON.stringify(j);
  if(Utilities.newBlob(serialized).getBytes().length>QUEUE_JOB_MAX)return fail('QUEUE_FULL');
  // Durable first. A failure between this write and the sheet update cannot send because snapshot validation fails.
@@ -421,7 +423,7 @@ function queueCancelPending_(c,row){
 }
 function queueSameIdentity_(j,s){return j.snapshot.name===s.name&&j.snapshot.email===s.email&&j.snapshot.eligibility===s.eligibility&&!s.legacySent}
 function queueCancelSheet_(j,sh,c,s){
- if(j.kind==='first'&&queueSameIdentity_(j,s)&&s.status===j.snapshot.status&&statusCode_(s.status)==='QUEUED'){
+ if(j.kind==='first'&&!s.legacySent&&s.status===j.snapshot.status&&statusCode_(s.status)==='QUEUED'){
   sh.getRange(j.row,c.sendCol).setValue(false);sh.getRange(j.row,c.statusCol).setValue(statusValue_('QUEUE_CANCELLED'));SpreadsheetApp.flush();
  }
 }
@@ -448,8 +450,8 @@ function queueReview_(j){
  const s=snapshot_(sh,c,j.row);
  if(!queueSameIdentity_(j,s))return;
  const code=statusCode_(s.status);
- if(code==='QUEUED'||code==='SENDING')sequenceReview_(sh.getRange(j.row,c.statusCol),'REVIEW_REQUIRED');
- if(code==='FOLLOWUP_SENDING')sequenceReview_(sh.getRange(j.row,c.statusCol),'FOLLOWUP_REVIEW');
+ if(code==='QUEUED'||code==='SENDING')sequenceRecord_(sh.getRange(j.row,c.statusCol),'REVIEW_REQUIRED');
+ if(code==='FOLLOWUP_SENDING')sequenceRecord_(sh.getRange(j.row,c.statusCol),'FOLLOWUP_REVIEW');
 }
 function queueRecoverExpired_(active){
  const j=queueJob_(active.key);
@@ -458,9 +460,10 @@ function queueRecoverExpired_(active){
  console.log(JSON.stringify({event:'QUEUE_EXPIRED_CLAIM',token:active.token,automaticRetry:false}));
 }
 function queueClaim_(event){
- const uid=String(event?.triggerUid||''),timers=queueTimers_();
- // A deleted/stale timer cannot consume a newly scheduled timer.
- if(uid&&!timers.some(t=>t.getUniqueId()===uid))return null;
+ const uid=String(event?.triggerUid||''),expected=props_().getProperty(QUEUE_TIMER);
+ // Google may already have removed a one-shot trigger from the project listing.
+ // Authenticate against the persisted UID, not the live timer list.
+ if(uid&&uid!==expected)return null;
  queueClearTimers_();
  const active=queueActive_();
  if(active&&active.until>Date.now()){queueSchedule_(active.until-Date.now()+1000);return null}

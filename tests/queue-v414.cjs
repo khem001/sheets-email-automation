@@ -17,11 +17,11 @@ sendApprovedRow_=(sheet,config,row,actor,s)=>{
  sent.push(row);rows[row][13]='SENT';return 'SENT';
 };
 const add=row=>queueLock_(()=>enqueueApproved_(sh,c,row,c.approvers[0],snapshot_(sh,c,row)));
-const wake=()=>runEmailQueue({triggerUid:timers[0].getUniqueId()});
+const wake=()=>{const uid=timers[0].getUniqueId();timers=timers.slice(1);return runEmailQueue({triggerUid:uid})};
 assert.equal(add(2),'QUEUED');assert.equal(add(3),'QUEUED');assert.equal(add(2),'QUEUED');assert.equal(queueJobs_().length,2);assert.equal(timers.length,1);assert.equal(sent.length,0);
 wake();assert.deepEqual(sent,[2]);assert.equal(queueJobs_().length,1);assert.equal(timers.length,1);assert.equal(queueActive_(),null);
 const snap={...snapshot_(sh,c,3),id:c.id,gid:c.gid,mode:c.mode};assert.equal(managerResetPendingCheckbox(snap),true);assert.equal(rows[3][12],false);assert.equal(statusCode_(rows[3][13]),'QUEUE_CANCELLED');assert.equal(timers.length,0);
-add(4);rows[4][4]='new@example.invalid';wake();assert.deepEqual(sent,[2]);assert.equal(queueJobs_().length,0);
+add(4);rows[4][4]='new@example.invalid';wake();assert.deepEqual(sent,[2]);assert.equal(queueJobs_().length,0);assert.equal(statusCode_(rows[4][13]),'QUEUE_CANCELLED');
 rows[4]={2:'C',4:'c@example.invalid',12:true,13:''};add(4);add(5);fail=true;wake();assert.equal(statusCode_(rows[4][13]),'REVIEW_REQUIRED');assert.equal(queueJobs_().length,1);assert.deepEqual(sent,[2]);
 fail=false;gate='GMAIL_LIMIT';wake();assert.equal(timers.length,0);assert.equal(queueJobs_().length,1);
 gate='';managerWakeQueue();wake();assert.deepEqual(sent,[2,5]);assert.equal(timers.length,0);

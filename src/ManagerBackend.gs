@@ -162,7 +162,8 @@ function managerState(view,offset,filters){
  if(view==='dashboard')return {...base,usage:gmailUsage_(),total:summary.total,charts:dashboardCharts_(selectedRows,selected)};
  const filtered=filterRows_(selectedRows,f),total=filtered.length;checkReadTime_(deadline);
  offset=Math.max(0,Math.floor((Number(offset)||0)/f.size)*f.size);offset=Math.min(offset,Math.max(0,Math.floor((total-1)/f.size)*f.size));
- const items=filtered.slice(offset,offset+f.size);
+ const items=filtered.slice(offset,offset+f.size),activeJob=queueActive_(),jobs=new Map(queueJobs_().map(j=>[j.key,j]));
+ for(const row of items){const key=queueKey_(row,row.row),j=jobs.get(key);row.queueState=activeJob?.key===key?'active':j?'pending':'';row.queueKind=j?.kind||'';if(row.queueState)row.locked=true;}
  return {...base,total,offset,size:f.size,items,customerStatuses:[...new Set(selectedRows.map(r=>r.eligibility).filter(Boolean))].sort().slice(0,200),packages:[...packages].sort((a,b)=>a.localeCompare(b,'th')).slice(0,500),packageOverflow:packages.size>500||warnings.includes('packageOverflow'),packageMappingWarning:warnings.includes('packageMapping'),packageMapped:selected.some(c=>c.packageCol)};
 }
 function managerDetail(req){
@@ -212,6 +213,7 @@ function managerResetDelivery(req){
   if(s.mode!==c.mode)throw Error('สถานะการเปิดส่งเปลี่ยน กรุณารีเฟรช');
   const sh=source_(c);if(!Number.isInteger(s.row)||s.row<2||s.row>sh.getLastRow())throw Error('แถวไม่ถูกต้อง');
   const current=snapshot_(sh,c,s.row);
+  if(queueJob_(queueKey_(c,s.row)))throw Error('ยกเลิกคิวก่อนล้างสถานะการส่ง');
   if(!sameSnapshot_(s,current)||current.legacySent||!resettableDelivery_(current.status)||!validEmail_(current.email.trim()))throw Error('สถานะเปลี่ยนหรือไม่สามารถล้างรายการนี้ได้');
   const box=sh.getRange(s.row,c.sendCol),status=sh.getRange(s.row,c.statusCol),auditId=Utilities.getUuid();
   const audit={version:1,id:c.id,gid:c.gid,row:s.row,emailKey:emailKey_(current.email),actor,at:stamp_(),status:current.status,checked:current.checked,receipt:status.getNote()||'',reason:'explicit-manual-resend'};
