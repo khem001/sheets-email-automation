@@ -1,4 +1,4 @@
-/** SBR Email Automation V4.14.1 — manual approval, fixed email content from Sheet or web; one shared send engine. */
+/** SBR Email Automation V4.15 — manual approval, fixed email content from Sheet or web; one shared send engine. */
 const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมลอัตโนมัติ',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','ON']});
 function props_(){return PropertiesService.getScriptProperties()}
 // The web deployment is explicitly MYSELF / USER_DEPLOYING.
@@ -122,7 +122,7 @@ function source_(c,workbook){
 const SHEET_STATUS_LABELS={QUEUED:'รอส่ง (QUEUED)',SENDING:'กำลังส่ง (SENDING)',SENT:'ส่งครบแล้ว (SENT)',QUEUE_CANCELLED:'ยกเลิกก่อนส่ง (QUEUE_CANCELLED)',REVIEW_REQUIRED:'ต้องตรวจสอบ (REVIEW_REQUIRED)',DISABLED:'ระบบปิด (DISABLED)',DUPLICATE_DELIVERY:'เคยส่งแล้ว (DUPLICATE_DELIVERY)',INELIGIBLE_STATUS:'สถานะไม่อนุญาต (INELIGIBLE_STATUS)',FIRST_SENT:'ส่งฉบับแรกแล้ว (FIRST_SENT)',FOLLOWUP_SENDING:'กำลังส่งฉบับที่สอง (FOLLOWUP_SENDING)',FOLLOWUP_REVIEW:'ตรวจสอบฉบับที่สอง (FOLLOWUP_REVIEW)'};
 function statusCode_(s){const raw=String(s||'').split(' | ')[0].trim();return Object.keys(SHEET_STATUS_LABELS).find(k=>SHEET_STATUS_LABELS[k]===raw)||raw}
 function statusValue_(code){return (SHEET_STATUS_LABELS[code]||code)+' | '+stamp_()}
-function retryable_(s){return ['','RETRY_READY','QUEUE_CANCELLED','QUEUE_FULL','QUEUED','GMAIL_AUTH_REQUIRED','GMAIL_LIMIT','DISABLED','DRY_RUN_OK','TEST_SENT','INVALID_RECIPIENT','INVALID_TEMPLATE','QUOTA_EXHAUSTED','APPROVER_NOT_VERIFIED','ROW_CHANGED','DUPLICATE_DELIVERY','DUPLICATE_CHECK_FAILED','INELIGIBLE_STATUS','SENDER_NOT_VERIFIED'].includes(statusCode_(s))}
+function retryable_(s){return ['','RETRY_READY','MIGRATION_REQUIRED','QUEUE_CANCELLED','QUEUE_FULL','QUEUED','GMAIL_AUTH_REQUIRED','GMAIL_LIMIT','DISABLED','DRY_RUN_OK','TEST_SENT','INVALID_RECIPIENT','INVALID_TEMPLATE','QUOTA_EXHAUSTED','APPROVER_NOT_VERIFIED','ROW_CHANGED','DUPLICATE_DELIVERY','DUPLICATE_CHECK_FAILED','INELIGIBLE_STATUS','SENDER_NOT_VERIFIED'].includes(statusCode_(s))}
 function snapshot_(sh,c,row){
  return {row,name:sh.getRange(row,c.nameCol).getDisplayValue(),email:sh.getRange(row,c.emailCol).getDisplayValue(),eligibility:c.eligibilityCol?sh.getRange(row,c.eligibilityCol).getDisplayValue().trim():'',checked:sh.getRange(row,c.sendCol).isChecked()===true,status:sh.getRange(row,c.statusCol).getDisplayValue(),legacySent:!!(c.legacySentCol&&sh.getRange(row,c.legacySentCol).getValue()!=='')};
 }
@@ -249,7 +249,9 @@ function gmailBlock_(now=Date.now()){
  const b=JSON.parse(raw);if(!Number.isFinite(b.until)||!b.kind)throw Error('Invalid Gmail limit state.');
  return b.until>now?b:null;
 }
+const MIGRATION_KEY='SBR_MIGRATION_V415';
 function gmailGate_(){
+ if(props_().getProperty(MIGRATION_KEY))return 'MIGRATION_REQUIRED';
  if(!gmailAuthorizationReady_())return 'GMAIL_AUTH_REQUIRED';
  return gmailBlock_()?'GMAIL_LIMIT':'';
 }

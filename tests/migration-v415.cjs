@@ -1,0 +1,24 @@
+const fs=require('node:fs'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+const src=['Code.gs','ManagerBackend.gs','PrivateMail.gs'].map(n=>fs.readFileSync('src/'+n,'utf8')).join('\n');
+new Function('assert','crypto','console',src+String.raw`
+let store={},actor='old@example.invalid',failWrite=false,protectedCount=0,triggerCount=0,canEdit=true,liveStatus='SENT | 2026-12-15 12:00:00',receipt='{"id":"old-message"}';
+const p={getProperty:k=>store[k]??null,getProperties:()=>({...store}),setProperty:(k,v)=>{store[k]=v},deleteProperty:k=>delete store[k],setProperties:o=>{if(failWrite){const k=Object.keys(o)[0];store[k]=o[k];throw Error('quota')}Object.assign(store,o)}};
+const c={id:'book',gid:1,sheet:'07',workbookName:'Workbook',detached:false,nameCol:2,nameHeader:'Name',emailCol:4,emailHeader:'Email',sendCol:12,sendHeader:'Send',statusCol:13,statusHeader:'Status',allowedStatuses:[],mode:'OFF',uid:'old-trigger',approvers:[actor],localImportVersion:49,deliveryVersion:411};
+const sh={getName:()=>c.sheet,getMaxRows:()=>10,getLastRow:()=>2,getRange:(row,col,n,w)=>({getDisplayValues:()=>[[col===4?'qa@example.invalid':col===13?liveStatus:'']],getNotes:()=>[[receipt]],canEdit:()=>canEdit})};
+const SpreadsheetApp={openById:()=>({}),flush:()=>{}};
+const Utilities={newBlob:s=>({getBytes:()=>String(s)}),formatDate:()=> '20261216-120000'};
+props_=()=>p;admin_=()=>actor;locked_=fn=>fn();source_=()=>sh;optionalHeaders_=()=>{};migrationHash_=s=>crypto.createHash('sha256').update(s).digest('hex');
+protection_=()=>{protectedCount++};ensureWorkbookTrigger_=()=>{triggerCount++;return 'new-trigger'};triggerReady_=x=>x.uid==='new-trigger';
+const key=TAB_PREFIX+'book:1',auditKey=RETRY_AUDIT_PREFIX+'audit1',audit=JSON.stringify({id:'book',gid:1,row:2,emailKey:'qa@example.invalid',status:'SENT',receipt});
+store[key]=JSON.stringify(c);store[auditKey]=audit;store['SBR_SENDER_EMAIL']=actor;store['GMAIL_USAGE_V413:123']='private-usage';store['APPROVER_EMAILS']='another@example.invalid';
+const backup=managerExportMigration();assert.equal(backup.evidence,1);assert.equal(backup.audits,1);assert.ok(!backup.raw.includes('old-trigger'));assert.ok(!backup.raw.includes('private-usage'));assert.ok(!backup.raw.includes('another@example.invalid'));
+assert.equal(managerInspectMigration(backup.raw).tabs,1);assert.throws(()=>managerImportMigration(backup.raw,true));
+store={};actor='new@example.invalid';assert.throws(()=>managerImportMigration(backup.raw,false));assert.equal(Object.keys(store).length,0);
+const damaged=JSON.parse(backup.raw);damaged.payload.tabs[0].evidence=[];assert.throws(()=>managerImportMigration(JSON.stringify(damaged),true));
+liveStatus='';assert.throws(()=>managerImportMigration(backup.raw,true));assert.equal(Object.keys(store).length,0);liveStatus='SENT | 2026-12-15 12:00:00';
+failWrite=true;assert.throws(()=>managerImportMigration(backup.raw,true));assert.equal(migrationStatus_().phase,'importing');assert.equal(gmailGate_(),'MIGRATION_REQUIRED');
+failWrite=false;assert.equal(managerImportMigration(backup.raw,true).mode,'OFF');assert.equal(migrationStatus_().phase,'prepare');assert.equal(tabs_()[0].mode,'OFF');assert.deepEqual(tabs_()[0].approvers,[actor]);assert.equal(tabs_()[0].uid,'');assert.equal(store[auditKey],audit);assert.equal(store['SBR_SENDER_EMAIL'],undefined);assert.equal(triggerCount,0);
+assert.throws(()=>managerSetMode('ON','book:1'));assert.throws(()=>managerPrepareMigration(false));canEdit=false;assert.throws(()=>managerPrepareMigration(true));assert.equal(protectedCount,0);canEdit=true;
+assert.equal(managerPrepareMigration(true).mode,'OFF');assert.equal(protectedCount,3);assert.equal(triggerCount,1);assert.equal(tabs_()[0].mode,'OFF');assert.equal(migrationStatus_(),null);assert.equal(tabs_()[0].uid,'new-trigger');assert.equal(store[auditKey],audit);
+`)(assert,crypto,{log:()=>{}});
+console.log('V4.15 migration integrity, history, fail-closed retry, account isolation and OFF preparation checks passed.');

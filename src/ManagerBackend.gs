@@ -1,5 +1,5 @@
 /** Private Discord email console. All public endpoints authenticate the installer. */
-function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.14.1 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
+function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.15 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
 function sheetId_(url){const m=String(url).trim().match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)(?:\/|$)/);if(!m)throw Error('Use a Google Sheets link.');return m[1]}
 function getSheet_(id,gid){const ss=SpreadsheetApp.openById(id),sh=ss.getSheets().find(s=>s.getSheetId()===Number(gid));if(!sh)throw Error('Sheet not found.');return sh}
 function headers_(sh){return sh.getLastColumn()?sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(x=>x.trim()):[]}
@@ -190,7 +190,7 @@ function managerSaveMessage(m){
 }
 function managerSetMode(mode,gid){
  admin_();return locked_(()=>{const tabs=tabs_(),c=selectTab_(tabs,gid);if(!c)throw Error('Select a configured tab.');if(!SEA.modes.includes(mode))throw Error('Invalid mode.');
-  if(mode!=='OFF'){if(c.legacyUpgrade)throw Error('Reconnect tab after upgrading.');if(needsEligibility_(c)&&!eligibilityReady_(c))throw Error('Configure allowed customer statuses first.');if(!senderReady_())throw Error('Confirm the sender account first.');source_(c);const m=message_();compose_(m);const gate=gmailGate_();if(gate)throw Error(gate==='GMAIL_AUTH_REQUIRED'?'Gmail authorization required. Run checkGmailService.':'Gmail limit: temporarily paused.');if(!triggerReady_(c))throw Error('Reconnect to restore the workbook edit trigger.');}
+  if(mode!=='OFF'){if(c.migrationPending)throw Error('Prepare imported connections in Settings → System first.');if(c.legacyUpgrade)throw Error('Reconnect tab after upgrading.');if(needsEligibility_(c)&&!eligibilityReady_(c))throw Error('Configure allowed customer statuses first.');if(!senderReady_())throw Error('Confirm the sender account first.');source_(c);const m=message_();compose_(m);const gate=gmailGate_();if(gate)throw Error(gate==='MIGRATION_REQUIRED'?'Complete migration preparation first.':gate==='GMAIL_AUTH_REQUIRED'?'Gmail authorization required. Run checkGmailService.':'Gmail limit: temporarily paused.');if(!triggerReady_(c))throw Error('Reconnect to restore the workbook edit trigger.');}
   saveTab_({...c,mode});return mode;
  });
 }
@@ -289,7 +289,7 @@ function readiness_(){
   return {id:c.id,gid:c.gid,sheet:c.sheet,sourceReady,triggerReady,triggerVersion:c.triggerVersion||0,eligibilityReady:!needsEligibility_(c)||eligibilityReady_(c)};
  });
  const activeIds=new Set(tabs.map(c=>c.id)),managed=managedTriggers_();
- return {account,expected,senderReady:senderReady_(),templateReady,gmailReady:gmailAuthorizationReady_(),gmailBlock:gmailBlock_(),queue:queueStatus_(),tabs,triggerCount:managed.length,orphanCount:managed.filter(t=>!activeIds.has(t.getTriggerSourceId())).length};
+ return {account,expected,senderReady:senderReady_(),templateReady,gmailReady:gmailAuthorizationReady_(),gmailBlock:gmailBlock_(),queue:queueStatus_(),migration:migrationStatus_(),tabs,triggerCount:managed.length,orphanCount:managed.filter(t=>!activeIds.has(t.getTriggerSourceId())).length};
 }
 function managerPinSender(expected){
  const actor=admin_();
@@ -347,5 +347,159 @@ function managerResumeFollowup(s){
   const m=message_(),r=sequenceReceipt_(sh.getRange(s.row,c.statusCol));if(r.templateHash!==m.hash)throw Error('แม่แบบเปลี่ยน ตรวจสอบก่อนส่งต่อ');
   if(!current.checked){sh.getRange(s.row,c.sendCol).setValue(true);SpreadsheetApp.flush()}
   return {outcome:enqueueFollowup_(sh,c,s.row,actor,{...current,checked:true})};
+ });
+}
+
+
+// V4.15 portable migration. Same live workbooks are required; never overwrite sheet data.
+// Export includes sensitive delivery evidence: keep the downloaded JSON private.
+const MIGRATION_FORMAT='SBR-EMAIL-MIGRATION',MIGRATION_SCHEMA=1,MIGRATION_MAX=4*1024*1024,MIGRATION_STORE_MAX=350*1024;
+const MIGRATION_COLS=['name','email','send','status','eligibility','package','note','nickname','phone','purchase','legacySent'];
+function migrationBytes_(s){return Utilities.newBlob(s).getBytes().length}
+function migrationHash_(s){return sha256Mail_(Utilities.newBlob(s).getBytes())}
+function migrationStatus_(){
+ const raw=props_().getProperty(MIGRATION_KEY);return raw?JSON.parse(raw):null;
+}
+function migrationIdle_(){
+ if(tabs_().some(c=>c.mode!=='OFF')||queueActive_()||queueJobs_().length)throw Error('ปิดการส่งทุกแท็บและจัดการคิวให้หมดก่อน');
+}
+function migrationMapping_(raw){
+ if(!raw||typeof raw.id!=='string'||!/^[A-Za-z0-9_-]{1,200}$/.test(raw.id)||!Number.isInteger(raw.gid)||raw.gid<0||typeof raw.sheet!=='string'||!raw.sheet||raw.sheet.length>250)throw Error('Invalid backup tab identity.');
+ if(typeof raw.detached!=='boolean')throw Error('Invalid detached flag.');
+ const t={id:raw.id,gid:raw.gid,sheet:raw.sheet,workbookName:String(raw.workbookName||'').slice(0,250),detached:raw.detached};
+ const used=new Set();
+ for(const k of MIGRATION_COLS){
+  const col=raw[k+'Col']||0,header=k==='legacySent'?(col?'Sent At':''):raw[k+'Header']||'';
+  if(!Number.isInteger(col)||col<0||col>18278||(['name','email','send','status'].includes(k)&&!col)||col&&used.has(col)||typeof header!=='string'||header.length>500||col&&!header)throw Error('Invalid backup columns: '+k);
+  if(col)used.add(col);t[k+'Col']=col;if(k!=='legacySent')t[k+'Header']=col?header:'';
+ }
+ t.allowedStatuses=normalizeAllowedStatuses_(raw.allowedStatuses||[]);
+ if(t.allowedStatuses.length&&!t.eligibilityCol)throw Error('Missing eligibility column.');
+ return t;
+}
+function migrationLiveMapping_(c){return migrationMapping_({...c,detached:!!c.detached})}
+function migrationEvidence_(c,deadline=readDeadline_(),workbook){
+ const sh=source_(c,workbook);optionalHeaders_(sh,c);
+ if(sh.getName()!==c.sheet)throw Error('ชื่อแท็บเปลี่ยน: '+c.sheet);
+ const last=sh.getLastRow(),evidence=[];
+ for(let row=2;row<=last;row+=500){
+  checkReadTime_(deadline);const n=Math.min(500,last-row+1);
+  const read=col=>sh.getRange(row,col,n,1).getDisplayValues().map(v=>String(v[0]??''));
+  const emails=read(c.emailCol),statuses=read(c.statusCol),legacy=c.legacySentCol?read(c.legacySentCol):[],notes=sh.getRange(row,c.statusCol,n,1).getNotes();
+  for(let i=0;i<n;i++){
+   const status=statuses[i],code=statusCode_(status),receipt=String(notes[i]?.[0]||''),old=legacy[i]||'';
+   if(['QUEUED','SENDING','FOLLOWUP_SENDING'].includes(code))throw Error('พบงานค้างที่ยังไม่สรุปผลใน '+c.sheet+' แถว '+(row+i)+' · ตรวจสอบก่อนย้าย');
+   if(old||receipt||!retryable_(status))evidence.push({row:row+i,emailKey:emailKey_(emails[i]),status,legacy:old,receipt});
+  }
+ }
+ checkReadTime_(deadline);return evidence;
+}
+function migrationAudit_(entry){
+ if(!entry||typeof entry.key!=='string'||!/^DISCORD_RETRY_AUDIT:[A-Za-z0-9_-]{1,120}$/.test(entry.key)||typeof entry.value!=='string'||migrationBytes_(entry.value)>7500)throw Error('Invalid backup audit.');
+ const v=JSON.parse(entry.value);
+ if(!v||typeof v.id!=='string'||!/^[A-Za-z0-9_-]{1,200}$/.test(v.id)||!Number.isInteger(v.gid)||v.gid<0||!Number.isInteger(v.row)||v.row<2||typeof v.emailKey!=='string'||!validEmail_(v.emailKey)||emailKey_(v.emailKey)!==v.emailKey||!resettableDelivery_(v.status))throw Error('Invalid backup delivery audit.');
+ // Retain exact audit contents, including old sender receipt; never interpret as a new approval.
+ return {key:entry.key,value:entry.value};
+}
+function managerExportMigration(){
+ const actor=admin_();return locked_(()=>{
+  migrationIdle_();if(migrationStatus_())throw Error('Complete the current migration first.');
+  const tabs=registeredTabs_();if(!tabs.length)throw Error('No registered tabs to export.');
+  const deadline=readDeadline_(),books=new Map(),all=props_().getProperties();
+  const records=tabs.map(c=>{
+   const mapping=migrationLiveMapping_(c);if(!books.has(c.id))books.set(c.id,SpreadsheetApp.openById(c.id));
+   return {mapping,evidence:migrationEvidence_(mapping,deadline,books.get(c.id))};
+  });
+  const audits=Object.keys(all).filter(k=>k.startsWith(RETRY_AUDIT_PREFIX)).sort().map(key=>migrationAudit_({key,value:all[key]}));
+  const payload={format:MIGRATION_FORMAT,schema:MIGRATION_SCHEMA,exportedAt:new Date().toISOString(),sourceAccount:actor,tabs:records,audits};
+  const data=JSON.stringify(payload),raw=JSON.stringify({payload,sha256:migrationHash_(data)});
+  if(migrationBytes_(raw)>MIGRATION_MAX)throw Error('Backup exceeds application limit. No partial backup created.');
+  return {name:'SBR-Migration-Backup-'+Utilities.formatDate(new Date(),'Asia/Bangkok','yyyyMMdd-HHmmss')+'.json',raw,tabs:records.length,audits:audits.length,evidence:records.reduce((n,x)=>n+x.evidence.length,0)};
+ });
+}
+function migrationParse_(raw){
+ if(typeof raw!=='string'||migrationBytes_(raw)>MIGRATION_MAX)throw Error('Backup file too large or invalid.');
+ const doc=JSON.parse(raw),v=doc?.payload;
+ if(!v||v.format!==MIGRATION_FORMAT||v.schema!==MIGRATION_SCHEMA||typeof doc.sha256!=='string'||migrationHash_(JSON.stringify(v))!==doc.sha256)throw Error('Backup schema or integrity check failed.');
+ if(!validEmail_(v.sourceAccount)||!Number.isFinite(Date.parse(v.exportedAt))||!Array.isArray(v.tabs)||!v.tabs.length||v.tabs.length>100||!Array.isArray(v.audits))throw Error('Invalid backup contents.');
+ const keys=new Set(),tabs=v.tabs.map(r=>{
+  const mapping=migrationMapping_(r.mapping),key=tabKey_(mapping);
+  if(keys.has(key)||!Array.isArray(r.evidence))throw Error('Duplicate or invalid backup tab.');
+  keys.add(key);let prior=1;
+  for(const e of r.evidence){
+   if(!e||!Number.isInteger(e.row)||e.row<=prior||typeof e.emailKey!=='string'||typeof e.status!=='string'||typeof e.legacy!=='string'||typeof e.receipt!=='string'||['QUEUED','SENDING','FOLLOWUP_SENDING'].includes(statusCode_(e.status)))throw Error('Invalid backup evidence.');
+   prior=e.row;
+  }
+  return {mapping,evidence:r.evidence};
+ });
+ const auditKeys=new Set(),audits=v.audits.map(entry=>{const a=migrationAudit_(entry);if(auditKeys.has(a.key))throw Error('Duplicate audit key.');auditKeys.add(a.key);return a});
+ return {hash:doc.sha256,sourceAccount:v.sourceAccount,exportedAt:v.exportedAt,tabs,audits};
+}
+function migrationVerify_(backup){
+ const deadline=readDeadline_(),books=new Map();
+ for(const record of backup.tabs){
+  const c=record.mapping;if(!books.has(c.id))books.set(c.id,SpreadsheetApp.openById(c.id));
+  const live=migrationEvidence_(c,deadline,books.get(c.id));
+  // Exact evidence comparison: no silent restoration, no stale overwrite, no missing history.
+  if(JSON.stringify(live)!==JSON.stringify(record.evidence))throw Error('ประวัติในชีตไม่ตรงกับ Backup: '+c.sheet+' · ใช้ไฟล์เดิมที่ครบถ้วนหรือส่งออกใหม่');
+ }
+}
+function managerInspectMigration(raw){
+ admin_();const backup=migrationParse_(raw);
+ return {sourceAccount:backup.sourceAccount,exportedAt:backup.exportedAt,tabs:backup.tabs.length,detached:backup.tabs.filter(x=>x.mapping.detached).length,audits:backup.audits.length,evidence:backup.tabs.reduce((n,x)=>n+x.evidence.length,0),partial:backup.tabs.reduce((n,x)=>n+x.evidence.filter(e=>statusCode_(e.status)==='FIRST_SENT').length,0)};
+}
+function managerImportMigration(raw,confirmed){
+ const actor=admin_();if(confirmed!==true)throw Error('Confirm that the previous project is stopped.');
+ return locked_(()=>{
+  migrationIdle_();const backup=migrationParse_(raw),p=props_(),prior=migrationStatus_(),all=p.getProperties();
+  if(prior&&(prior.hash!==backup.hash||prior.phase!=='importing'))throw Error('Complete the existing migration first.');
+  // Fresh destination, or an exact retry of an interrupted import. Never replace a live registration.
+  if(!prior&&(registeredTabs_().length||retryAudits_().length||Object.keys(all).some(k=>k.startsWith('DISCORD_MAP:'))))throw Error('Import into a new Apps Script project without existing connections or history.');
+  migrationVerify_(backup);
+  const writes={};
+  for(const {mapping:m} of backup.tabs){
+   const c={...m,mode:'OFF',uid:'',approvers:[actor],localImportVersion:49,deliveryVersion:411,triggerVersion:412,migrationPending:!m.detached};
+   writes[TAB_PREFIX+tabKey_(c)]=JSON.stringify(c);
+   writes['DISCORD_MAP:'+tabKey_(c)]=JSON.stringify({sendCol:c.sendCol,statusCol:c.statusCol,sendHeader:c.sendHeader,statusHeader:c.statusHeader,legacySentCol:c.legacySentCol});
+  }
+  for(const a of backup.audits)writes[a.key]=a.value;
+  for(const k of Object.keys(writes)){
+   if(migrationBytes_(writes[k])>7500)throw Error('Backup property too large.');
+   if(all[k]!==undefined&&all[k]!==writes[k])throw Error('Existing destination data conflicts with backup.');
+  }
+  const merged={...all,...writes};
+  if(Object.keys(merged).reduce((n,k)=>n+migrationBytes_(k)+migrationBytes_(merged[k]),0)>MIGRATION_STORE_MAX)throw Error('Backup exceeds safe destination property budget.');
+  // Persistent fail-closed guard written before registrations. A failed import can retry the same file.
+  p.setProperty(MIGRATION_KEY,JSON.stringify({phase:'importing',hash:backup.hash,sourceAccount:backup.sourceAccount}));
+  p.setProperties(writes,false);
+  const verify=p.getProperties();if(Object.keys(writes).some(k=>verify[k]!==writes[k]))throw Error('Import verification failed. Retry the same backup.');
+  p.setProperty(MIGRATION_KEY,JSON.stringify({phase:'prepare',hash:backup.hash,sourceAccount:backup.sourceAccount}));
+  return {tabs:backup.tabs.length,audits:backup.audits.length,mode:'OFF'};
+ });
+}
+function managerPrepareMigration(confirmed){
+ const actor=admin_();if(confirmed!==true)throw Error('Confirm the new account and old project shutdown.');
+ return locked_(()=>{
+  migrationIdle_();const state=migrationStatus_();if(!state||state.phase!=='prepare')throw Error('Import backup first.');
+  const all=tabs_(),books=new Map(),prepared=[];
+  // Validate all original sheets and edit access before any protection/trigger changes.
+  for(const c of all){
+   if(!books.has(c.id))books.set(c.id,SpreadsheetApp.openById(c.id));
+   const sh=source_(c,books.get(c.id));optionalHeaders_(sh,c);
+   if(sh.getMaxRows()<2||!sh.getRange(1,c.sendCol,sh.getMaxRows(),1).canEdit()||!sh.getRange(1,c.statusCol,sh.getMaxRows(),1).canEdit())throw Error('บัญชีใหม่ยังแก้ไขคอลัมน์ระบบไม่ได้: '+c.sheet+' · ให้เจ้าของชีตเพิ่มสิทธิ์ก่อน');
+   prepared.push({c,sh});
+  }
+  for(const {c,sh} of prepared){
+   protection_(sh,sh.getRange(1,c.sendCol,1,1),'send-header',[]);
+   protection_(sh,sh.getRange(2,c.sendCol,sh.getMaxRows()-1,1),'approval',[actor]);
+   protection_(sh,sh.getRange(1,c.statusCol,sh.getMaxRows(),1),'status',[]);
+  }
+  SpreadsheetApp.flush();
+  const uids=new Map();
+  for(const {c} of prepared)if(!uids.has(c.id))uids.set(c.id,ensureWorkbookTrigger_(c.id));
+  for(const {c} of prepared)saveTab_({...c,approvers:[actor],mode:'OFF',uid:uids.get(c.id),migrationPending:false});
+  for(const c of tabs_())if(c.mode!=='OFF'||!triggerReady_(c)||c.migrationPending)throw Error('Connection verification failed. Retry preparation.');
+  props_().deleteProperty(MIGRATION_KEY);
+  return {tabs:prepared.length,mode:'OFF'};
  });
 }
