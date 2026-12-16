@@ -1,5 +1,5 @@
 /** Private Discord email console. All public endpoints authenticate the installer. */
-function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.13.1 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
+function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.14 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
 function sheetId_(url){const m=String(url).trim().match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)(?:\/|$)/);if(!m)throw Error('Use a Google Sheets link.');return m[1]}
 function getSheet_(id,gid){const ss=SpreadsheetApp.openById(id),sh=ss.getSheets().find(s=>s.getSheetId()===Number(gid));if(!sh)throw Error('Sheet not found.');return sh}
 function headers_(sh){return sh.getLastColumn()?sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(x=>x.trim()):[]}
@@ -194,15 +194,15 @@ function managerSetMode(mode,gid){
  });
 }
 function managerApprove(s){
- const actor=admin_();return locked_(()=>{const c=s?tab_(s.id,s.gid):null;if(!c||!s||s.id!==c.id||s.gid!==c.gid||s.mode!==c.mode||c.mode!=='ON')throw Error('Source or mode changed. Refresh.');
+ const actor=admin_();return queueLock_(()=>{const c=s?tab_(s.id,s.gid):null;if(!c||!s||s.id!==c.id||s.gid!==c.gid||s.mode!==c.mode||c.mode!=='ON')throw Error('Source or mode changed. Refresh.');
   if(!c.approvers.includes(actor))throw Error('Not authorized.');
   const sh=source_(c);if(!Number.isInteger(s.row)||s.row<2||s.row>sh.getLastRow())throw Error('Row moved.');
   const current=snapshot_(sh,c,s.row);if(!sameSnapshot_(s,current)||current.checked||current.legacySent||!retryable_(current.status))throw Error('Row changed or already processed. Refresh.');
   if(!validEmail_(current.email.trim()))throw Error('Invalid recipient.');
   if(Number(c.localImportVersion)>=48&&!senderReady_())throw Error('Sender not verified.');
   if(needsEligibility_(c)&&!eligibilityAllowed_(c,current.eligibility))throw Error('Customer status is not allowed.');
-  sh.getRange(s.row,c.sendCol).setValue(true);SpreadsheetApp.flush();const outcome=sendApprovedRow_(sh,c,s.row,actor,{...current,checked:true});const updated=snapshot_(sh,c,s.row);const row={...updated,eligible:!needsEligibility_(c)||eligibilityAllowed_(c,updated.eligibility),id:c.id,gid:c.gid,sheet:tabLabel_(c),mode:c.mode,noteMapped:!!c.noteCol,package:c.packageCol&&header_(sh,c.packageCol)===c.packageHeader?sh.getRange(s.row,c.packageCol).getDisplayValue():'',invalid:!validEmail_(updated.email.trim())};row.category=rowCategory_(row);row.locked=row.eligible===false||row.legacySent||!retryable_(row.status)||row.checked||row.invalid;return {outcome,row};
- },true);
+  sh.getRange(s.row,c.sendCol).setValue(true);SpreadsheetApp.flush();const outcome=enqueueApproved_(sh,c,s.row,actor,{...current,checked:true});const updated=snapshot_(sh,c,s.row);const row={...updated,eligible:!needsEligibility_(c)||eligibilityAllowed_(c,updated.eligibility),id:c.id,gid:c.gid,sheet:tabLabel_(c),mode:c.mode,noteMapped:!!c.noteCol,package:c.packageCol&&header_(sh,c.packageCol)===c.packageHeader?sh.getRange(s.row,c.packageCol).getDisplayValue():'',invalid:!validEmail_(updated.email.trim())};row.category=rowCategory_(row);row.locked=row.eligible===false||row.legacySent||!retryable_(row.status)||row.checked||row.invalid;return {outcome,row};
+ });
 }
 // Explicit row reset: archive evidence first; never send mail.
 function managerResetDelivery(req){
@@ -226,15 +226,17 @@ function managerResetDelivery(req){
 }
 // Explicit recovery: serialized with sends, never clears delivery evidence or sends mail.
 function managerResetPendingCheckbox(s){
- admin_();return locked_(()=>{
+ admin_();return queueLock_(()=>{
   const c=s?tab_(s.id,s.gid):null;if(!c||s.mode!==c.mode)throw Error('Source or mode changed. Refresh.');
   const sh=source_(c);if(!Number.isInteger(s.row)||s.row<2||s.row>sh.getLastRow())throw Error('Invalid row.');
   const current=snapshot_(sh,c,s.row);
-  if(!sameSnapshot_(s,current)||!current.checked||current.legacySent||!retryable_(current.status))throw Error('Row changed or delivery evidence exists. Review manually.');
-  sh.getRange(s.row,c.sendCol).setValue(false);SpreadsheetApp.flush();return true;
+  if(!sameSnapshot_(s,current)||current.legacySent||(!current.checked&&statusCode_(current.status)!=='QUEUED')||(!retryable_(current.status)&&statusCode_(current.status)!=='FIRST_SENT'))throw Error('Row changed or delivery evidence exists. Review manually.');
+  const j=queueCancelPending_(c,s.row);
+  if(statusCode_(current.status)==='FIRST_SENT'){if(!j||j.kind!=='reply')throw Error('No queued reply to cancel.');return true}
+  sh.getRange(s.row,c.sendCol).setValue(false);if(statusCode_(current.status)==='QUEUED')sh.getRange(s.row,c.statusCol).setValue(statusValue_('QUEUE_CANCELLED'));SpreadsheetApp.flush();return true;
  });
 }
-function managerPauseAll(){admin_();return locked_(()=>{for(const c of tabs_())saveTab_({...c,mode:'OFF'});return true})}
+function managerPauseAll(){admin_();return queueLock_(()=>{for(const c of tabs_())saveTab_({...c,mode:'OFF'});return true})}
 // Detach registrations without deleting any sheet, status, receipt or template.
 function managerDetach(req){
  admin_();return locked_(()=>{
@@ -285,7 +287,7 @@ function readiness_(){
   return {id:c.id,gid:c.gid,sheet:c.sheet,sourceReady,triggerReady,triggerVersion:c.triggerVersion||0,eligibilityReady:!needsEligibility_(c)||eligibilityReady_(c)};
  });
  const activeIds=new Set(tabs.map(c=>c.id)),managed=managedTriggers_();
- return {account,expected,senderReady:senderReady_(),templateReady,gmailReady:gmailAuthorizationReady_(),gmailBlock:gmailBlock_(),tabs,triggerCount:managed.length,orphanCount:managed.filter(t=>!activeIds.has(t.getTriggerSourceId())).length};
+ return {account,expected,senderReady:senderReady_(),templateReady,gmailReady:gmailAuthorizationReady_(),gmailBlock:gmailBlock_(),queue:queueStatus_(),tabs,triggerCount:managed.length,orphanCount:managed.filter(t=>!activeIds.has(t.getTriggerSourceId())).length};
 }
 function managerPinSender(expected){
  const actor=admin_();
@@ -335,12 +337,12 @@ function managerRestoreTrigger(id,replace=false){
 }
 
 function managerResumeFollowup(s){
- const actor=admin_();return locked_(()=>{
+ const actor=admin_();return queueLock_(()=>{
   const c=s?tab_(s.id,s.gid):null;if(!c||c.mode!=='ON'||!c.approvers.includes(actor)||!senderReady_())throw Error('เปิดแท็บและยืนยันผู้ส่งก่อน');
   const sh=source_(c);if(!Number.isInteger(s.row)||s.row<2||s.row>sh.getLastRow())throw Error('Invalid row.');
   const current=snapshot_(sh,c,s.row);
   if(!sameSnapshot_(s,current)||statusCode_(current.status)!=='FIRST_SENT'||!current.checked||current.legacySent)throw Error('สถานะเปลี่ยนหรือผลการส่งไม่แน่นอน ตรวจสอบ Gmail');
-  const m=message_(),r=sequenceReceipt_(sh.getRange(s.row,c.statusCol));
-  return {outcome:finishSequence_(sh,c,s.row,m,r)};
- },true);
+  const m=message_(),r=sequenceReceipt_(sh.getRange(s.row,c.statusCol));if(r.templateHash!==m.hash)throw Error('แม่แบบเปลี่ยน ตรวจสอบก่อนส่งต่อ');
+  return {outcome:enqueueFollowup_(sh,c,s.row,actor,current)};
+ });
 }

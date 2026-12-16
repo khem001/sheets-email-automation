@@ -8,7 +8,7 @@ let count=0,verified=true,duplicate=false,values={2:'Demo',4:'demo@example.inval
 const c={id:'book',gid:7,localImportVersion:48,mode:'ON',uid:'one',approvers:['owner@example.invalid'],nameCol:2,emailCol:4,eligibilityCol:10,allowedStatuses:['allowed'],sendCol:12,statusCol:13};
 const sh={getLastRow:()=>2,getSheetId:()=>7,getRange:(row,col)=>({getDisplayValue:()=>String(values[col]??''),getValue:()=>values[col],isChecked:()=>values[col]===true,setNote:()=>{},setValue:v=>{values[col]=v}})};
 const SpreadsheetApp={flush:()=>{}},Utilities={getUuid:()=> 'mock',formatDate:()=> 'mock-time'},MailApp={getRemainingDailyQuota:()=>100,sendEmail:()=>{count++}};
-admin_=()=> 'owner@example.invalid';senderReady_=()=>verified;locked_=f=>f();tab_=()=>c;source_=()=>sh;message_=()=>({subject:'Demo',body:'Demo'});duplicateDelivery_=()=>duplicate;gmailGate_=()=>'';gmailRaw_=()=> 'raw';gmailSendTransport_=()=>{count++;return {id:'m',threadId:'t'}};
+admin_=()=> 'owner@example.invalid';senderReady_=()=>verified;locked_=f=>f();enqueueApproved_=sendApprovedRow_;tab_=()=>c;source_=()=>sh;message_=()=>({subject:'Demo',body:'Demo'});duplicateDelivery_=()=>duplicate;gmailGate_=()=>'';gmailRaw_=()=> 'raw';gmailSendTransport_=()=>{count++;return {id:'m',threadId:'t'}};
 const approval=()=>({...snapshot_(sh,c,2),id:c.id,gid:c.gid,mode:c.mode});
 const event=()=>({source:{getId:()=>c.id},triggerUid:c.uid,value:'TRUE',oldValue:'FALSE',user:{getEmail:()=>admin_()},range:{getSheet:()=>sh,getNumRows:()=>1,getNumColumns:()=>1,getColumn:()=>12,getRow:()=>2}});
 const reset=()=>{values[12]=false;values[13]='';values[10]='allowed';verified=true;duplicate=false;c.mode='ON'};
