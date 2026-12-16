@@ -5,7 +5,7 @@ const store={},p={getProperty:k=>store[k]??null,getProperties:()=>({...store}),s
 let seq=0,timers=[],sent=[],held=false,fail=false,gate='',template='T',mutate=false;
 const c={id:'book',gid:7,mode:'ON',uid:'edit',approvers:['owner@example.invalid'],nameCol:2,emailCol:4,sendCol:12,statusCol:13};
 const rows={2:{2:'A',4:'a@example.invalid',12:true,13:''},3:{2:'B',4:'b@example.invalid',12:true,13:''},4:{2:'C',4:'c@example.invalid',12:true,13:''},5:{2:'D',4:'d@example.invalid',12:true,13:''}};
-const sh={getLastRow:()=>5,getRange:(row,col)=>({getDisplayValue:()=>String(rows[row][col]??''),getValue:()=>rows[row][col],isChecked:()=>rows[row][col]===true,setValue:v=>{rows[row][col]=v}})};
+const sh={getSheetId:()=>7,getLastRow:()=>5,getRange:(row,col)=>({getDisplayValue:()=>String(rows[row][col]??''),getValue:()=>rows[row][col],isChecked:()=>rows[row][col]===true,setValue:v=>{rows[row][col]=v}})};
 const Utilities={getUuid:()=>String(++seq).padStart(6,'0'),formatDate:()=> '2026-12-16 12:00:00',newBlob:s=>({getBytes:()=>({length:s.length})})};
 const SpreadsheetApp={flush:()=>{}};
 const ScriptApp={EventType:{CLOCK:'clock'},getProjectTriggers:()=>timers.slice(),deleteTrigger:t=>{timers=timers.filter(x=>x!==t)},newTrigger:name=>({timeBased:()=>({after:ms=>({create:()=>{const id='timer'+(++seq),t={getUniqueId:()=>id,getHandlerFunction:()=>name,getEventType:()=> 'clock'};timers.push(t);return t}})})})};
@@ -27,5 +27,13 @@ fail=false;gate='GMAIL_LIMIT';wake();assert.equal(timers.length,0);assert.equal(
 gate='';managerWakeQueue();wake();assert.deepEqual(sent,[2,5]);assert.equal(timers.length,0);
 rows[3]={2:'B',4:'b@example.invalid',12:true,13:''};add(3);const j=queueLock_(()=>queueClaim_({triggerUid:timers[0].getUniqueId()}));assert.equal(j.row,3);assert.throws(()=>queueLock_(()=>queueCancelPending_(c,3)));assert.equal(queueJobs_().length,1);
 p.setProperty(QUEUE_ACTIVE,JSON.stringify({key:j.key,token:j.token,until:Date.now()-1}));wake();assert.equal(statusCode_(rows[3][13]),'REVIEW_REQUIRED');assert.deepEqual(sent,[2,5]);assert.equal(queueJobs_().length,0);assert.equal(timers.length,0);
+rows[2]={2:'A',4:'a@example.invalid',12:false,13:''};
+rows[3]={2:'B',4:'b@example.invalid',12:true,13:''};
+const web={...snapshot_(sh,c,2),id:c.id,gid:c.gid,mode:c.mode};
+assert.equal(managerApprove(web).outcome,'QUEUED');
+const edit={source:{getId:()=>c.id},triggerUid:c.uid,value:'TRUE',oldValue:'FALSE',user:{getEmail:()=>c.approvers[0]},range:{getSheet:()=>sh,getNumRows:()=>1,getNumColumns:()=>1,getColumn:()=>12,getRow:()=>3}};
+assert.equal(handleApprovalEdit(edit),'QUEUED');assert.equal(queueJobs_().length,2);
+const timer=timers[0].getUniqueId();runEmailQueue({triggerUid:'stale'});assert.equal(timers[0].getUniqueId(),timer);assert.deepEqual(sent,[2,5]);
+wake();assert.deepEqual(sent,[2,5,2]);wake();assert.deepEqual(sent,[2,5,2,3]);assert.equal(timers.length,0);
 `)(assert,{log:()=>{}});
 console.log('V4.14 FIFO, no idle timer, cancellation, quota pause and expired claim tests passed.');

@@ -232,7 +232,7 @@ function managerResetPendingCheckbox(s){
   const c=s?tab_(s.id,s.gid):null;if(!c||s.mode!==c.mode)throw Error('Source or mode changed. Refresh.');
   const sh=source_(c);if(!Number.isInteger(s.row)||s.row<2||s.row>sh.getLastRow())throw Error('Invalid row.');
   const current=snapshot_(sh,c,s.row);
-  if(!sameSnapshot_(s,current)||current.legacySent||(!current.checked&&statusCode_(current.status)!=='QUEUED')||(!retryable_(current.status)&&statusCode_(current.status)!=='FIRST_SENT'))throw Error('Row changed or delivery evidence exists. Review manually.');
+  if(!sameSnapshot_(s,current)||current.legacySent||(!current.checked&&statusCode_(current.status)!=='QUEUED'&&statusCode_(current.status)!=='FIRST_SENT')||(!retryable_(current.status)&&statusCode_(current.status)!=='FIRST_SENT'))throw Error('Row changed or delivery evidence exists. Review manually.');
   const j=queueCancelPending_(c,s.row);
   if(statusCode_(current.status)==='FIRST_SENT'){if(!j||j.kind!=='reply')throw Error('No queued reply to cancel.');return true}
   sh.getRange(s.row,c.sendCol).setValue(false);if(statusCode_(current.status)==='QUEUED')sh.getRange(s.row,c.statusCol).setValue(statusValue_('QUEUE_CANCELLED'));SpreadsheetApp.flush();return true;

@@ -110,9 +110,13 @@ function header_(sh,col){return sh.getRange(1,col).getDisplayValue().trim()}
 function source_(c,workbook){
  if(!c)throw Error('Connect a spreadsheet first.');
  const ss=workbook&&workbook.getId()===c.id?workbook:SpreadsheetApp.openById(c.id),sh=ss.getSheets().find(s=>s.getSheetId()===c.gid);
- if(!sh||![['nameCol','nameHeader'],['emailCol','emailHeader'],['sendCol','sendHeader'],['statusCol','statusHeader']].every(([k,h])=>header_(sh,c[k])===c[h]))throw Error('Sheet headers changed. Turn OFF and reconnect.');
- if(c.eligibilityCol&&header_(sh,c.eligibilityCol)!==c.eligibilityHeader)throw Error('Eligibility header changed. Pause and reconnect.');
- if(c.legacySentCol&&header_(sh,c.legacySentCol)!=='Sent At')throw Error('Legacy Sent At header changed.');
+ if(!sh)throw Error('Sheet headers changed. Turn OFF and reconnect.');
+ const required=[['nameCol','nameHeader'],['emailCol','emailHeader'],['sendCol','sendHeader'],['statusCol','statusHeader']],cols=[...required.map(([k])=>c[k]),c.eligibilityCol,c.legacySentCol].filter(Boolean);
+ const width=Math.max(...cols);if(!Number.isInteger(width)||width<1||width>sh.getMaxColumns())throw Error('Sheet headers changed. Turn OFF and reconnect.');
+ const headers=sh.getRange(1,1,1,width).getDisplayValues()[0],at=col=>String(headers[col-1]||'').trim();
+ if(!required.every(([k,h])=>c[k]&&at(c[k])===c[h]))throw Error('Sheet headers changed. Turn OFF and reconnect.');
+ if(c.eligibilityCol&&at(c.eligibilityCol)!==c.eligibilityHeader)throw Error('Eligibility header changed. Pause and reconnect.');
+ if(c.legacySentCol&&at(c.legacySentCol)!=='Sent At')throw Error('Legacy Sent At header changed.');
  return sh;
 }
 const SHEET_STATUS_LABELS={DISABLED:'ระบบปิด (DISABLED)',DUPLICATE_DELIVERY:'เคยส่งแล้ว (DUPLICATE_DELIVERY)',INELIGIBLE_STATUS:'สถานะไม่อนุญาต (INELIGIBLE_STATUS)',FIRST_SENT:'ส่งฉบับแรกแล้ว (FIRST_SENT)',FOLLOWUP_SENDING:'กำลังส่งฉบับที่สอง (FOLLOWUP_SENDING)',FOLLOWUP_REVIEW:'ตรวจสอบฉบับที่สอง (FOLLOWUP_REVIEW)'};
