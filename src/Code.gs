@@ -146,7 +146,7 @@ function handleApprovalEdit(e){
   const c=select();if(!eventMatches_(e,c))return;
   const sh=source_(c,e.source),current=snapshot_(sh,c,row);
   if(current.checked!==turnOn)return 'NOT_APPROVED';
-  if(!sameSnapshot_(expected,current)||queueMapping_(initial)!==queueMapping_(c))return 'ROW_CHANGED';
+  if(queueMapping_(initial)!==queueMapping_(c)||!sameSnapshot_(turnOn?expected:{...expected,status:current.status},current))return 'ROW_CHANGED';
   if(!turnOn){
    if(!actor||!c.approvers.includes(actor))return 'APPROVER_NOT_VERIFIED';
    return cancelSheetApproval_(sh,c,row,current);

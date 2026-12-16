@@ -11,6 +11,7 @@ const SpreadsheetApp={flush:()=>{}};
 const ScriptApp={EventType:{CLOCK:'clock'},getProjectTriggers:()=>timers.slice(),deleteTrigger:t=>{timers=timers.filter(x=>x!==t)},newTrigger:name=>({timeBased:()=>({after:ms=>({create:()=>{const id='timer'+(++seq),t={getUniqueId:()=>id,getHandlerFunction:()=>name,getEventType:()=> 'clock'};timers.push(t);return t}})})})};
 const LockService={getScriptLock:()=>({waitLock:()=>{assert.equal(held,false);held=true},releaseLock:()=>{held=false}})};
 props_=()=>p;admin_=()=>c.approvers[0];senderReady_=()=>true;tab_=()=>c;registeredTab_=()=>c;source_=()=>sh;gmailGate_=()=>gate;queueTemplateToken_=()=>template;
+const realSend=sendApprovedRow_,realFinish=finishSequence_;
 sendApprovedRow_=(sheet,config,row,actor,s)=>{
  assert.equal(held,false);assert.ok(queueActive_());
  if(fail){rows[row][13]='SENDING';throw Error('uncertain')}
@@ -52,6 +53,23 @@ message_=()=>({hash:'hash'});let replies=0;finishSequence_=(sheet,config,row,m,r
 wake();assert.equal(replies,1);assert.deepEqual(sent,[2,5,2,3]);assert.equal(handleApprovalEdit(ev(2,'TRUE')),'ALREADY_PROCESSED_OR_REVIEW');
 rows[2][13]='FIRST_SENT | old';notes[2]=JSON.stringify({...JSON.parse(notes[2]),replyId:'already'});assert.throws(()=>handleApprovalEdit(ev(2,'TRUE')));assert.equal(queueJobs_().length,0);
 assert.equal(statusCode_('SENT | old'),'SENT');assert.equal(statusCode_(statusValue_('SENT')),'SENT');
+ // Real delivery engine, with a fake Gmail endpoint. Cancel during the first in-flight message.
+sendApprovedRow_=realSend;finishSequence_=realFinish;duplicateDelivery_=()=>false;
+rows[2]={2:'A',4:'a@example.invalid',12:true,13:''};notes[2]='';
+message_=()=>({subject:'Hello',body:'First',followup:{body:'Second',htmlBody:'<p>Second</p>'},hash:'hash'});
+gmailRaw_=(msg,email,sender,parent)=>({email,parent});let deliveries=[],cancelDuringFirst=true;
+const Gmail={Users:{Messages:{get:()=>({id:'first-id',threadId:'thread',labelIds:['SENT'],payload:{headers:[{name:'Message-ID',value:'<first@example.invalid>'},{name:'To',value:'a@example.invalid'}]}})}}};
+gmailSendTransport_=(raw,thread)=>{
+ assert.equal(held,false);deliveries.push(thread||'first');
+ if(!thread&&cancelDuringFirst){rows[2][12]=false;assert.equal(handleApprovalEdit(ev(2,'FALSE')),'QUEUE_CANCEL_REQUESTED');}
+ return {id:thread?'reply-id':'first-id',threadId:'thread'};
+};
+assert.equal(handleApprovalEdit(ev(2,'TRUE')),'QUEUED');wake();
+assert.deepEqual(deliveries,['first']);assert.equal(statusCode_(rows[2][13]),'FIRST_SENT');assert.equal(JSON.parse(notes[2]).id,'first-id');assert.equal(timers.length,0);
+cancelDuringFirst=false;rows[2][12]=true;assert.equal(handleApprovalEdit(ev(2,'TRUE')),'QUEUED');wake();
+assert.deepEqual(deliveries,['first','thread']);assert.equal(statusCode_(rows[2][13]),'SENT');assert.equal(JSON.parse(notes[2]).replyId,'reply-id');
+rows[2][12]=false;handleApprovalEdit(ev(2,'FALSE'));rows[2][12]=true;assert.equal(handleApprovalEdit(ev(2,'TRUE')),'ALREADY_PROCESSED_OR_REVIEW');assert.equal(timers.length,0);
+
 
 `)(assert,{log:()=>{}});
 console.log('V4.14 FIFO, no idle timer, cancellation, quota pause and expired claim tests passed.');
