@@ -2,10 +2,10 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
 const src=['Code.gs','ManagerBackend.gs','PrivateMail.gs'].map(n=>fs.readFileSync('src/'+n,'utf8')).join('\n');
 new Function('assert','console',src+String.raw`
 const store={},p={getProperty:k=>store[k]??null,getProperties:()=>({...store}),setProperty:(k,v)=>{store[k]=v},deleteProperty:k=>delete store[k]};
-let seq=0,timers=[],sent=[],held=false,fail=false,gate='',template='T',mutate=false;
+let seq=0,timers=[],sent=[],held=false,fail=false,gate='',template='T',mutate=false,notes={};
 const c={id:'book',gid:7,mode:'ON',uid:'edit',approvers:['owner@example.invalid'],nameCol:2,emailCol:4,sendCol:12,statusCol:13};
 const rows={2:{2:'A',4:'a@example.invalid',12:true,13:''},3:{2:'B',4:'b@example.invalid',12:true,13:''},4:{2:'C',4:'c@example.invalid',12:true,13:''},5:{2:'D',4:'d@example.invalid',12:true,13:''}};
-const sh={getSheetId:()=>7,getLastRow:()=>5,getRange:(row,col)=>({getDisplayValue:()=>String(rows[row][col]??''),getValue:()=>rows[row][col],isChecked:()=>rows[row][col]===true,setValue:v=>{rows[row][col]=v}})};
+const sh={getSheetId:()=>7,getLastRow:()=>5,getRange:(row,col)=>({getDisplayValue:()=>String(rows[row][col]??''),getValue:()=>rows[row][col],isChecked:()=>rows[row][col]===true,getNote:()=>notes[row]||'',setNote:v=>{notes[row]=v},setValue:v=>{rows[row][col]=v}})};
 const Utilities={getUuid:()=>String(++seq).padStart(6,'0'),formatDate:()=> '2026-12-16 12:00:00',newBlob:s=>({getBytes:()=>({length:s.length})})};
 const SpreadsheetApp={flush:()=>{}};
 const ScriptApp={EventType:{CLOCK:'clock'},getProjectTriggers:()=>timers.slice(),deleteTrigger:t=>{timers=timers.filter(x=>x!==t)},newTrigger:name=>({timeBased:()=>({after:ms=>({create:()=>{const id='timer'+(++seq),t={getUniqueId:()=>id,getHandlerFunction:()=>name,getEventType:()=> 'clock'};timers.push(t);return t}})})})};
@@ -35,5 +35,23 @@ const edit={source:{getId:()=>c.id},triggerUid:c.uid,value:'TRUE',oldValue:'FALS
 assert.equal(handleApprovalEdit(edit),'QUEUED');assert.equal(queueJobs_().length,2);
 const timer=timers[0].getUniqueId();runEmailQueue({triggerUid:'stale'});assert.equal(timers[0].getUniqueId(),timer);assert.deepEqual(sent,[2,5]);
 wake();assert.deepEqual(sent,[2,5,2]);wake();assert.deepEqual(sent,[2,5,2,3]);assert.equal(timers.length,0);
+const ev=(row,value)=>({...edit,value,oldValue:value==='TRUE'?'FALSE':'TRUE',range:{...edit.range,getRow:()=>row}});
+rows[2]={2:'A',4:'a@example.invalid',12:true,13:''};assert.equal(handleApprovalEdit(ev(2,'TRUE')),'QUEUED');
+rows[2][12]=false;assert.equal(handleApprovalEdit(ev(2,'FALSE')),'QUEUE_CANCELLED');assert.equal(queueJobs_().length,0);assert.equal(timers.length,0);
+rows[2][12]=true;assert.equal(handleApprovalEdit(ev(2,'TRUE')),'QUEUED');
+const activeJob=queueLock_(()=>queueClaim_({triggerUid:timers[0].getUniqueId()}));rows[2][12]=false;
+assert.equal(handleApprovalEdit(ev(2,'FALSE')),'QUEUE_CANCEL_REQUESTED');assert.equal(queueActive_().cancelled,true);
+rows[2][12]=true;assert.equal(handleApprovalEdit(ev(2,'TRUE')),'QUEUE_CANCEL_REQUESTED');assert.equal(queueMayContinue_(c,2),false);
+assert.equal(queueProcess_(activeJob),'QUEUE_CANCELLED');queueLock_(()=>queueFinish_(activeJob));assert.equal(timers.length,0);
+rows[2]={2:'A',4:'a@example.invalid',12:true,13:'ส่งฉบับแรกแล้ว (FIRST_SENT) | old'};
+template='private:hash';notes[2]=JSON.stringify({version:1,id:'m',threadId:'thread',email:'a@example.invalid',sender:c.approvers[0],templateHash:'hash',workbook:c.id,gid:c.gid,row:2});
+assert.equal(handleApprovalEdit(ev(2,'TRUE')),'QUEUED');assert.equal(queueJobs_()[0].kind,'reply');
+rows[2][12]=false;assert.equal(handleApprovalEdit(ev(2,'FALSE')),'QUEUE_CANCELLED');assert.equal(statusCode_(rows[2][13]),'FIRST_SENT');assert.ok(notes[2].includes('thread'));
+rows[2][12]=true;assert.equal(handleApprovalEdit(ev(2,'TRUE')),'QUEUED');
+message_=()=>({hash:'hash'});let replies=0;finishSequence_=(sheet,config,row,m,r)=>{assert.equal(r.id,'m');replies++;rows[row][13]=statusValue_('SENT');return 'SENT'};
+wake();assert.equal(replies,1);assert.deepEqual(sent,[2,5,2,3]);assert.equal(handleApprovalEdit(ev(2,'TRUE')),'ALREADY_PROCESSED_OR_REVIEW');
+rows[2][13]='FIRST_SENT | old';notes[2]=JSON.stringify({...JSON.parse(notes[2]),replyId:'already'});assert.throws(()=>handleApprovalEdit(ev(2,'TRUE')));assert.equal(queueJobs_().length,0);
+assert.equal(statusCode_('SENT | old'),'SENT');assert.equal(statusCode_(statusValue_('SENT')),'SENT');
+
 `)(assert,{log:()=>{}});
 console.log('V4.14 FIFO, no idle timer, cancellation, quota pause and expired claim tests passed.');

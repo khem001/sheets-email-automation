@@ -1,4 +1,4 @@
-/** SBR Email Automation V4.14 — manual approval, fixed email content from Sheet or web; one shared send engine. */
+/** SBR Email Automation V4.14.1 — manual approval, fixed email content from Sheet or web; one shared send engine. */
 const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมลอัตโนมัติ',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','ON']});
 function props_(){return PropertiesService.getScriptProperties()}
 // The web deployment is explicitly MYSELF / USER_DEPLOYING.
@@ -119,7 +119,7 @@ function source_(c,workbook){
  if(c.legacySentCol&&at(c.legacySentCol)!=='Sent At')throw Error('Legacy Sent At header changed.');
  return sh;
 }
-const SHEET_STATUS_LABELS={DISABLED:'ระบบปิด (DISABLED)',DUPLICATE_DELIVERY:'เคยส่งแล้ว (DUPLICATE_DELIVERY)',INELIGIBLE_STATUS:'สถานะไม่อนุญาต (INELIGIBLE_STATUS)',FIRST_SENT:'ส่งฉบับแรกแล้ว (FIRST_SENT)',FOLLOWUP_SENDING:'กำลังส่งฉบับที่สอง (FOLLOWUP_SENDING)',FOLLOWUP_REVIEW:'ตรวจสอบฉบับที่สอง (FOLLOWUP_REVIEW)'};
+const SHEET_STATUS_LABELS={QUEUED:'รอส่ง (QUEUED)',SENDING:'กำลังส่ง (SENDING)',SENT:'ส่งครบแล้ว (SENT)',QUEUE_CANCELLED:'ยกเลิกก่อนส่ง (QUEUE_CANCELLED)',REVIEW_REQUIRED:'ต้องตรวจสอบ (REVIEW_REQUIRED)',DISABLED:'ระบบปิด (DISABLED)',DUPLICATE_DELIVERY:'เคยส่งแล้ว (DUPLICATE_DELIVERY)',INELIGIBLE_STATUS:'สถานะไม่อนุญาต (INELIGIBLE_STATUS)',FIRST_SENT:'ส่งฉบับแรกแล้ว (FIRST_SENT)',FOLLOWUP_SENDING:'กำลังส่งฉบับที่สอง (FOLLOWUP_SENDING)',FOLLOWUP_REVIEW:'ตรวจสอบฉบับที่สอง (FOLLOWUP_REVIEW)'};
 function statusCode_(s){const raw=String(s||'').split(' | ')[0].trim();return Object.keys(SHEET_STATUS_LABELS).find(k=>SHEET_STATUS_LABELS[k]===raw)||raw}
 function statusValue_(code){return (SHEET_STATUS_LABELS[code]||code)+' | '+stamp_()}
 function retryable_(s){return ['','RETRY_READY','QUEUE_CANCELLED','QUEUE_FULL','QUEUED','GMAIL_AUTH_REQUIRED','GMAIL_LIMIT','DISABLED','DRY_RUN_OK','TEST_SENT','INVALID_RECIPIENT','INVALID_TEMPLATE','QUOTA_EXHAUSTED','APPROVER_NOT_VERIFIED','ROW_CHANGED','DUPLICATE_DELIVERY','DUPLICATE_CHECK_FAILED','INELIGIBLE_STATUS','SENDER_NOT_VERIFIED'].includes(statusCode_(s))}
@@ -134,21 +134,26 @@ function message_(){
 }
 function compose_(m){if(m.privateHtml)return composePrivate_(m);const subject=fixedMailText_(m.subject).trim(),body=fixedMailText_(m.body+(m.signature?'\n\n'+m.signature:''));if(!subject||/[\r\n]/.test(subject)||!body.trim())throw Error('Invalid email.');return {subject,body}}
 function eventActor_(e){try{return String(e.user?e.user.getEmail():'').toLowerCase()}catch(_){return ''}}
-function eventMatches_(e,c){return !!(c&&c.uid&&e&&e.range&&e.source&&String(e.triggerUid)===String(c.uid)&&e.source.getId()===c.id&&e.range.getSheet().getSheetId()===c.gid&&e.range.getNumRows()===1&&e.range.getNumColumns()===1&&e.range.getColumn()===c.sendCol&&e.range.getRow()>1&&e.value==='TRUE'&&e.oldValue!=='TRUE')}
+function eventMatches_(e,c){return !!(c&&c.uid&&e&&e.range&&e.source&&String(e.triggerUid)===String(c.uid)&&e.source.getId()===c.id&&e.range.getSheet().getSheetId()===c.gid&&e.range.getNumRows()===1&&e.range.getNumColumns()===1&&e.range.getColumn()===c.sendCol&&e.range.getRow()>1&&((e.value==='TRUE'&&e.oldValue!=='TRUE')||(e.value==='FALSE'&&e.oldValue==='TRUE')))}
 function handleApprovalEdit(e){
- // Most ordinary sheet edits stop before any spreadsheet read, lock or mail call.
- if(!e||e.value!=='TRUE'||!e.range||e.range.getNumRows()!==1||e.range.getNumColumns()!==1)return;
+ if(!e||!['TRUE','FALSE'].includes(e.value)||!e.range||e.range.getNumRows()!==1||e.range.getNumColumns()!==1)return;
  const select=()=>e.source?tab_(e.source.getId(),e.range.getSheet().getSheetId()):null;
  const initial=select();if(!eventMatches_(e,initial))return;
- const row=e.range.getRow(),actor=eventActor_(e),sh0=source_(initial,e.source),expected=snapshot_(sh0,initial,row);
- if(!expected.checked)return 'NOT_APPROVED';
- if(expected.legacySent||!retryable_(expected.status))return 'ALREADY_PROCESSED_OR_REVIEW';
+ const row=e.range.getRow(),actor=eventActor_(e),sh0=source_(initial,e.source),expected=snapshot_(sh0,initial,row),turnOn=e.value==='TRUE';
+ if(expected.checked!==turnOn)return 'NOT_APPROVED';
+ if(turnOn&&(expected.legacySent||(!retryable_(expected.status)&&statusCode_(expected.status)!=='FIRST_SENT')))return 'ALREADY_PROCESSED_OR_REVIEW';
  return queueLock_(()=>{
   const c=select();if(!eventMatches_(e,c))return;
   const sh=source_(c,e.source),current=snapshot_(sh,c,row);
-  if(!current.checked)return 'NOT_APPROVED';
-  if(current.legacySent||!retryable_(current.status))return 'ALREADY_PROCESSED_OR_REVIEW';
-  if(!sameSnapshot_(expected,current)||['nameCol','emailCol','sendCol','statusCol','eligibilityCol','legacySentCol'].some(k=>initial[k]!==c[k]))throw Error('ข้อมูลเปลี่ยนระหว่างรอ · ยังไม่ได้ส่ง ตรวจสอบแล้วติ๊กใหม่');
+  if(current.checked!==turnOn)return 'NOT_APPROVED';
+  if(!sameSnapshot_(expected,current)||queueMapping_(initial)!==queueMapping_(c))return 'ROW_CHANGED';
+  if(!turnOn){
+   if(!actor||!c.approvers.includes(actor))return 'APPROVER_NOT_VERIFIED';
+   return cancelSheetApproval_(sh,c,row,current);
+  }
+  if(current.legacySent)return 'ALREADY_PROCESSED_OR_REVIEW';
+  if(statusCode_(current.status)==='FIRST_SENT')return enqueueFollowup_(sh,c,row,actor,current);
+  if(!retryable_(current.status))return 'ALREADY_PROCESSED_OR_REVIEW';
   return enqueueApproved_(sh,c,row,actor,current);
  });
 }
@@ -170,9 +175,14 @@ function sendApprovedRow_(sh,c,row,actor,expected){
  let m,msg,raw;try{m=message_();msg=compose_(m);raw=gmailRaw_(msg,email,admin_());}catch(e){gmailDiagnostic_('prepare',e);return fail('INVALID_TEMPLATE')}
  try{if(duplicateDelivery_(c,row,email))return fail('DUPLICATE_DELIVERY')}catch(_){return fail('DUPLICATE_CHECK_FAILED')}
 
- if(!sameSnapshot_(before,snapshot_(sh,c,row)))throw Error('Row changed during checks. Review row and checkbox. No email sent.');
- if(queueWorkerContext_&&!queueLiveTab_(c))return fail('DISABLED');
- record('SENDING');SpreadsheetApp.flush();
+ const latest=snapshot_(sh,c,row);
+ if(!latest.checked&&sameSnapshot_({...before,checked:false},latest))return fail('QUEUE_CANCELLED');
+ if(!sameSnapshot_(before,latest))throw Error('Row changed during checks. Review row and checkbox. No email sent.');
+ if(!queuePhase_(sh,c,row,before,'first',()=>{record('SENDING');SpreadsheetApp.flush()})){
+  const after=snapshot_(sh,c,row);
+  if(!sameSnapshot_({...before,checked:after.checked},after))throw Error('ข้อมูลเปลี่ยนก่อนส่ง · ยังไม่ได้ส่ง');
+  return fail(gmailGate_()||'QUEUE_CANCELLED');
+ }
  return startSequence_(sh,c,row,email,m,raw);
 }
 function runSelfTests(){
@@ -334,9 +344,10 @@ function startSequence_(sh,c,row,email,m,raw){
 }
 function finishSequence_(sh,c,row,m,r){
  const status=sh.getRange(row,c.statusCol),before=snapshot_(sh,c,row);
- if(statusCode_(before.status)!=='FIRST_SENT'||!before.checked||before.legacySent||c.mode!=='ON'||before.email.trim()!==r.email||r.sender!==admin_()||r.templateHash!==m.hash||r.workbook!==c.id||r.gid!==c.gid||r.row!==row||!m.followup)throw Error('หลักฐานหรือแม่แบบเปลี่ยน ตรวจสอบ Gmail; ไม่ส่งซ้ำ');
+ if(statusCode_(before.status)!=='FIRST_SENT'||before.legacySent||c.mode!=='ON'||before.email.trim()!==r.email||r.sender!==admin_()||r.templateHash!==m.hash||r.workbook!==c.id||r.gid!==c.gid||r.row!==row||!m.followup)throw Error('หลักฐานหรือแม่แบบเปลี่ยน ตรวจสอบ Gmail; ไม่ส่งซ้ำ');
+ if(!before.checked)return 'FIRST_SENT';
  if(needsEligibility_(c)&&!eligibilityAllowed_(c,before.eligibility))throw Error('สถานะลูกค้าไม่อนุญาต');
- if(gmailGate_()||(queueWorkerContext_&&!queueLiveTab_(c)))return 'FIRST_SENT';
+ if(gmailGate_()||(queueWorkerContext_&&!queueMayContinue_(c,row)))return 'FIRST_SENT';
  let raw;
  try{
   assertSequenceService_();
@@ -346,9 +357,11 @@ function finishSequence_(sh,c,row,m,r){
   if(parent.id!==r.id||parent.threadId!==r.threadId||!(parent.labelIds||[]).includes('SENT')||to.toLowerCase()!==r.email.toLowerCase()||!safeRfcId_(id))throw Error('First-message verification failed.');
   raw=gmailRaw_({subject:m.subject,body:m.followup.body,htmlBody:m.followup.htmlBody},r.email,r.sender,id);
  }catch(e){gmailDiagnostic_('followup-prepare',e);return 'FIRST_SENT'}
- if(!sameSnapshot_(before,snapshot_(sh,c,row)))throw Error('ข้อมูลลูกค้าเปลี่ยน ตรวจสอบก่อนส่งต่อ');
- if(queueWorkerContext_&&!queueLiveTab_(c))return 'FIRST_SENT';
- sequenceRecord_(status,'FOLLOWUP_SENDING');let stage='followup-send';
+ const latest=snapshot_(sh,c,row);
+ if(!latest.checked&&sameSnapshot_({...before,checked:false},latest))return 'FIRST_SENT';
+ if(!sameSnapshot_(before,latest))throw Error('ข้อมูลลูกค้าเปลี่ยน ตรวจสอบก่อนส่งต่อ');
+ if(!queuePhase_(sh,c,row,before,'reply',()=>sequenceRecord_(status,'FOLLOWUP_SENDING')))return 'FIRST_SENT';
+ let stage='followup-send';
  try{
   const reply=gmailSendTransport_(raw,r.threadId);
   if(!reply||!reply.id||reply.threadId!==r.threadId)throw Error('Reply thread not confirmed.');
@@ -387,6 +400,33 @@ function queueTemplateToken_(){
 }
 function queueMapping_(c){return ['nameCol','emailCol','sendCol','statusCol','eligibilityCol','legacySentCol'].map(k=>Number(c[k]||0)).join(':')}
 function queueLiveTab_(c){const live=tab_(c.id,c.gid);return !!live&&live.mode==='ON'&&queueMapping_(live)===queueMapping_(c)}
+function queueMayContinue_(c,row){
+ const active=queueActive_(),key=queueKey_(c,row),j=queueJob_(key);
+ return !!active&&active.key===key&&active.token===j?.token&&!active.cancelled&&active.until>Date.now()&&queueLiveTab_(c);
+}
+// Serialize the short commitment point with explicit cancellation; Gmail stays outside the lock.
+function queuePhase_(sh,c,row,expected,phase,commit){
+ if(!queueWorkerContext_){commit();return true}
+ return queueLock_(()=>{
+  if(!queueMayContinue_(c,row)||gmailGate_())return false;
+  const current=snapshot_(sh,c,row);
+  if(!sameSnapshot_(expected,current)||!current.checked)return false;
+  const active=queueActive_();props_().setProperty(QUEUE_ACTIVE,JSON.stringify({...active,phase}));
+  commit();return true;
+ });
+}
+function cancelSheetApproval_(sh,c,row,current){
+ const key=queueKey_(c,row),active=queueActive_(),j=queueJob_(key);
+ if(active?.key===key){
+  props_().setProperty(QUEUE_ACTIVE,JSON.stringify({...active,cancelled:true}));
+  return 'QUEUE_CANCEL_REQUESTED';
+ }
+ if(j)queueCancelPending_(c,row);
+ if(!current.legacySent&&statusCode_(current.status)==='QUEUED'){
+  sh.getRange(row,c.statusCol).setValue(statusValue_('QUEUE_CANCELLED'));SpreadsheetApp.flush();
+ }
+ return j||statusCode_(current.status)==='QUEUED'?'QUEUE_CANCELLED':'NOT_APPROVED';
+}
 function queueStatus_(){
  const active=queueActive_(),jobs=queueJobs_();
  return {pending:jobs.filter(j=>!active||j.key!==active.key).length,active:!!active,stale:!!active&&active.until<=Date.now(),scheduled:queueTimers_().length>0,blocked:!!gmailGate_()};
@@ -397,14 +437,19 @@ function queueEnqueue_(sh,c,row,actor,current,kind){
  const box=sh.getRange(row,c.sendCol),status=sh.getRange(row,c.statusCol),key=queueKey_(c,row),p=props_();
  const fail=code=>{if(kind==='first'){status.setValue(statusValue_(code));box.setValue(false);SpreadsheetApp.flush()}return code};
  const active=queueActive_(),old=queueJob_(key);
- if(old||active?.key===key)return 'QUEUED';
+ if(active?.key===key)return active.cancelled?'QUEUE_CANCEL_REQUESTED':'QUEUED';
+ if(old)return 'QUEUED';
  if(c.mode!=='ON')return fail('DISABLED');
  if(!actor||!c.approvers.includes(actor))return fail('APPROVER_NOT_VERIFIED');
  if(!senderReady_())return fail('SENDER_NOT_VERIFIED');
  if(!current.checked||current.legacySent||!validEmail_(current.email.trim()))return fail('INVALID_RECIPIENT');
  if(needsEligibility_(c)&&!eligibilityAllowed_(c,current.eligibility))return fail('INELIGIBLE_STATUS');
- if(kind==='first'&&!retryable_(current.status))return 'ALREADY_PROCESSED_OR_REVIEW';
- if(kind==='reply'&&statusCode_(current.status)!=='FIRST_SENT')throw Error('ตรวจสอบหลักฐานฉบับแรกก่อน');
+ if(kind==='first'&&(!retryable_(current.status)||statusCode_(current.status)==='QUEUED'))return 'ALREADY_PROCESSED_OR_REVIEW';
+ if(kind==='reply'){
+  if(statusCode_(current.status)!=='FIRST_SENT')throw Error('ตรวจสอบหลักฐานฉบับแรกก่อน');
+  const r=sequenceReceipt_(status);
+  if(r.email!==current.email.trim()||r.sender!==admin_()||r.workbook!==c.id||r.gid!==c.gid||r.row!==row||queueTemplateToken_()!=='private:'+r.templateHash)throw Error('หลักฐานหรือแม่แบบเปลี่ยน ตรวจสอบ Gmail ก่อนส่งต่อ');
+ }
  if(queueJobs_().length>=QUEUE_MAX)return fail('QUEUE_FULL');
  const gate=gmailGate_();if(gate)return fail(gate);
  const template=queueTemplateToken_(),token=Utilities.getUuid(),queuedStatus=kind==='first'?statusValue_('QUEUED')+' | '+token:current.status;
@@ -437,7 +482,7 @@ function queueProcess_(j){
  const sh=source_(registered);
  if(j.row<2||j.row>sh.getLastRow())return 'ROW_CHANGED';
  const s=snapshot_(sh,registered,j.row);
- if(!c||c.mode!=='ON'||!sameSnapshot_(j.snapshot,s)||!c.approvers.includes(j.actor)||!senderReady_()||queueTemplateToken_()!==j.template){
+ if(!queueMayContinue_(registered,j.row)||!c||c.mode!=='ON'||!sameSnapshot_(j.snapshot,s)||!c.approvers.includes(j.actor)||!senderReady_()||queueTemplateToken_()!==j.template){
   queueCancelSheet_(j,sh,registered,s);return 'QUEUE_CANCELLED';
  }
  if(j.kind==='reply'){
