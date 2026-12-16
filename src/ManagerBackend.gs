@@ -1,5 +1,5 @@
 /** Private Discord email console. All public endpoints authenticate the installer. */
-function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.13 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
+function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.13.1 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
 function sheetId_(url){const m=String(url).trim().match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)(?:\/|$)/);if(!m)throw Error('Use a Google Sheets link.');return m[1]}
 function getSheet_(id,gid){const ss=SpreadsheetApp.openById(id),sh=ss.getSheets().find(s=>s.getSheetId()===Number(gid));if(!sh)throw Error('Sheet not found.');return sh}
 function headers_(sh){return sh.getLastColumn()?sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(x=>x.trim()):[]}
@@ -202,7 +202,7 @@ function managerApprove(s){
   if(Number(c.localImportVersion)>=48&&!senderReady_())throw Error('Sender not verified.');
   if(needsEligibility_(c)&&!eligibilityAllowed_(c,current.eligibility))throw Error('Customer status is not allowed.');
   sh.getRange(s.row,c.sendCol).setValue(true);SpreadsheetApp.flush();const outcome=sendApprovedRow_(sh,c,s.row,actor,{...current,checked:true});const updated=snapshot_(sh,c,s.row);const row={...updated,eligible:!needsEligibility_(c)||eligibilityAllowed_(c,updated.eligibility),id:c.id,gid:c.gid,sheet:tabLabel_(c),mode:c.mode,noteMapped:!!c.noteCol,package:c.packageCol&&header_(sh,c.packageCol)===c.packageHeader?sh.getRange(s.row,c.packageCol).getDisplayValue():'',invalid:!validEmail_(updated.email.trim())};row.category=rowCategory_(row);row.locked=row.eligible===false||row.legacySent||!retryable_(row.status)||row.checked||row.invalid;return {outcome,row};
- });
+ },true);
 }
 // Explicit row reset: archive evidence first; never send mail.
 function managerResetDelivery(req){
@@ -224,10 +224,10 @@ function managerResetDelivery(req){
   return {outcome:'RETRY_READY'};
  });
 }
-// Explicit recovery only: never clear delivery evidence or send mail.
+// Explicit recovery: serialized with sends, never clears delivery evidence or sends mail.
 function managerResetPendingCheckbox(s){
  admin_();return locked_(()=>{
-  const c=s?tab_(s.id,s.gid):null;if(!c||c.mode!=='OFF')throw Error('Pause the tab before resetting a pending checkbox.');
+  const c=s?tab_(s.id,s.gid):null;if(!c||s.mode!==c.mode)throw Error('Source or mode changed. Refresh.');
   const sh=source_(c);if(!Number.isInteger(s.row)||s.row<2||s.row>sh.getLastRow())throw Error('Invalid row.');
   const current=snapshot_(sh,c,s.row);
   if(!sameSnapshot_(s,current)||!current.checked||current.legacySent||!retryable_(current.status))throw Error('Row changed or delivery evidence exists. Review manually.');
@@ -342,5 +342,5 @@ function managerResumeFollowup(s){
   if(!sameSnapshot_(s,current)||statusCode_(current.status)!=='FIRST_SENT'||!current.checked||current.legacySent)throw Error('สถานะเปลี่ยนหรือผลการส่งไม่แน่นอน ตรวจสอบ Gmail');
   const m=message_(),r=sequenceReceipt_(sh.getRange(s.row,c.statusCol));
   return {outcome:finishSequence_(sh,c,s.row,m,r)};
- });
+ },true);
 }

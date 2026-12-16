@@ -1,4 +1,4 @@
-/** SBR Email Automation V4.13 — manual approval, fixed email content from Sheet or web; one shared send engine. */
+/** SBR Email Automation V4.13.1 — manual approval, fixed email content from Sheet or web; one shared send engine. */
 const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมลอัตโนมัติ',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','ON']});
 function props_(){return PropertiesService.getScriptProperties()}
 // The web deployment is explicitly MYSELF / USER_DEPLOYING.
@@ -96,7 +96,23 @@ function duplicateDelivery_(c,row,email){
  }
  checkReadTime_(deadline);return false;
 }
-function locked_(fn){const l=LockService.getScriptLock();l.waitLock(30000);try{return fn()}finally{l.releaseLock()}}
+// Keep one delivery authority: do not release the lock while Gmail delivery is in flight.
+// Only lock acquisition is retried, never a mail send. Four bounded attempts cover short bursts.
+function locked_(fn,sendWait=false){
+ const l=LockService.getScriptLock();
+ if(sendWait){
+  let acquired=false;const deadline=Date.now()+120000;
+  for(let i=0;i<4&&!acquired;i++){
+   const left=deadline-Date.now();if(left<=0)break;
+   acquired=l.tryLock(Math.min(30000,left));
+  }
+  if(!acquired){
+   console.log(JSON.stringify({event:'SEND_LOCK_BUSY',sent:false}));
+   throw Error('ระบบกำลังส่งรายการอื่น · ยังไม่ได้เริ่มส่งรายการนี้ หากติ๊กค้างให้ตรวจสถานะแล้วล้างติ๊กก่อนกดใหม่');
+  }
+ }else l.waitLock(30000);
+ try{return fn()}finally{l.releaseLock()}
+}
 function validEmail_(s){return typeof s==='string'&&s.length<=254&&/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(s)}
 function stamp_(){return Utilities.formatDate(new Date(),'Asia/Bangkok','yyyy-MM-dd HH:mm:ss')}
 function fixedMailText_(s){const value=String(s||'');if(/\{\{[^{}]*\}\}/.test(value))throw Error('Email variables are no longer supported. Save a generic template without customer details.');return value}
@@ -129,8 +145,16 @@ function handleApprovalEdit(e){
  // Most ordinary sheet edits stop before any spreadsheet read, lock or mail call.
  if(!e||e.value!=='TRUE'||!e.range||e.range.getNumRows()!==1||e.range.getNumColumns()!==1)return;
  const select=()=>e.source?tab_(e.source.getId(),e.range.getSheet().getSheetId()):null;
- if(!eventMatches_(e,select()))return;
- return locked_(()=>{const c=select();if(!eventMatches_(e,c))return;const sh=source_(c);return sendApprovedRow_(sh,c,e.range.getRow(),eventActor_(e))});
+ const initial=select();if(!eventMatches_(e,initial))return;
+ const row=e.range.getRow(),actor=eventActor_(e),sh0=source_(initial,e.source),expected=snapshot_(sh0,initial,row);
+ if(!expected.checked||expected.legacySent||!retryable_(expected.status))return;
+ return locked_(()=>{
+  const c=select();if(!eventMatches_(e,c))return;
+  const sh=source_(c,e.source),current=snapshot_(sh,c,row);
+  if(!current.checked||current.legacySent||!retryable_(current.status))return;
+  if(!sameSnapshot_(expected,current)||['nameCol','emailCol','sendCol','statusCol','eligibilityCol','legacySentCol'].some(k=>initial[k]!==c[k]))throw Error('ข้อมูลเปลี่ยนระหว่างรอ · ยังไม่ได้ส่ง ตรวจสอบแล้วติ๊กใหม่');
+  return sendApprovedRow_(sh,c,row,actor,current);
+ },true);
 }
 function sendApprovedRow_(sh,c,row,actor,expected){
  const before=snapshot_(sh,c,row),box=sh.getRange(row,c.sendCol),status=sh.getRange(row,c.statusCol);
