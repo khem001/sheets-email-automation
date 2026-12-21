@@ -90,7 +90,7 @@ function queryOptions_(input){
 }
 
 // V4.16: ephemeral, owner-scoped DISPLAY cache only. Never used by delivery authorization.
-const PERF_TTL=45,PERF_PART=22000,PERF_MAX_PARTS=64;
+const PERF_TTL=45,PERF_PART=80000,PERF_MAX_PARTS=20;
 function perfCache_(){try{return CacheService.getUserCache()}catch(_){return null}}
 function perfEpoch_(cache,force){
  if(!cache)return null;
@@ -110,14 +110,15 @@ function perfRead_(cache,key){
   if(!m||!Number.isInteger(m.parts)||m.parts<1||m.parts>PERF_MAX_PARTS||!m.nonce||Date.now()-m.at>=PERF_TTL*1000)return null;
   const keys=Array.from({length:m.parts},(_,i)=>key+':'+m.nonce+':'+i),all=cache.getAll(keys);
   if(keys.some(k=>typeof all[k]!=='string'))return null;
-  const value=JSON.parse(keys.map(k=>all[k]).join(''));
+  const encoded=keys.map(k=>all[k]).join('');
+  const value=JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(encoded))).getDataAsString('UTF-8'));
   return Array.isArray(value.selectedRows)&&Array.isArray(value.packages)&&Array.isArray(value.warnings)&&value.summary?value:null;
  }catch(_){return null}
 }
 function perfWrite_(cache,key,value){
  if(!cache||!key)return;
  try{
-  const raw=JSON.stringify(value),parts=Math.ceil(raw.length/PERF_PART);
+  const raw=Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(value),'application/json')).getBytes()),parts=Math.ceil(raw.length/PERF_PART);
   if(!parts||parts>PERF_MAX_PARTS)return;
   const nonce=Utilities.getUuid(),chunks={};
   for(let i=0;i<parts;i++)chunks[key+':'+nonce+':'+i]=raw.slice(i*PERF_PART,(i+1)*PERF_PART);
@@ -167,9 +168,21 @@ function filterRows_(rows,f){
  return filtered;
 }
 function publicTab_(c){return {id:c.id,gid:c.gid,sheet:c.sheet,label:tabLabel_(c),workbookName:c.workbookName||'',mode:c.mode,nameCol:c.nameCol,emailCol:c.emailCol,packageCol:c.packageCol||0,noteCol:c.noteCol||0,nicknameCol:c.nicknameCol||0,phoneCol:c.phoneCol||0,purchaseCol:c.purchaseCol||0,sendCol:c.sendCol,statusCol:c.statusCol,legacyUpgrade:!!c.legacyUpgrade,eligibilityCol:c.eligibilityCol||0,allowedStatuses:c.allowedStatuses||[],eligibilityReady:!needsEligibility_(c)||eligibilityReady_(c)}}
+// Keep the full preview in the private browser, not in server cache. Revalidate its file/config revision.
+function perfEditor_(options){
+ let revision=null;
+ try{
+  const cfg=privateMailConfig_();
+  const source=cfg?(cfg.storage==='drive'?[cfg,DriveApp.getFileById(cfg.id).getLastUpdated().getTime()]:null):[props_().getProperty(SEA.mail)||''];
+  if(source)revision=sha256Mail_(Utilities.newBlob(JSON.stringify(source)).getBytes());
+ }catch(_){}
+ const now=Date.now(),checked=options?.editorCheckedAt;
+ if(!options?.force&&revision&&options?.editorRevision===revision&&Number.isFinite(checked)&&checked<=now&&now-checked<PERF_TTL*1000)return {notModified:true};
+ return {...managerEditorState_(),displayRevision:revision,displayCheckedAt:now};
+}
 function managerState(view,offset,filters,options){
  admin_();const cache=perfCache_(),epoch=perfEpoch_(cache,options?.force===true),registered=registeredTabs_(),tabs=registered.filter(c=>!c.detached),publicTabs=tabs.map(publicTab_);
- if(view==='editor')return managerEditorState_();
+ if(view==='editor')return perfEditor_(options);
  if(view==='settings'||view==='sheets')return {connected:!!tabs.length,tabs:publicTabs,detached:registered.filter(c=>c.detached).map(publicTab_),connection:publicTabs[0]||null,mode:'OFF',...(view==='settings'?{readiness:readiness_()}: {})};
  if(!tabs.length)return {connected:false,tabs:[],...(view==='dashboard'?{usage:gmailUsage_()}: {})};
  if(!['dashboard','recipients'].includes(view))throw Error('Unknown view.');
