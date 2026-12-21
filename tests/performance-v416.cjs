@@ -1,0 +1,25 @@
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const src=fs.readFileSync('src/ManagerBackend.gs','utf8'),html=fs.readFileSync('src/Manager.html','utf8');
+new Function(src);new Function(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
+const helper=src.slice(src.indexOf('const PERF_TTL='),src.indexOf('function recipientIndex_'));
+new Function('assert',helper+String.raw`
+const store={},cache={get:k=>store[k]||null,put:(k,v)=>{store[k]=v},putAll:o=>Object.assign(store,o),getAll:ks=>Object.fromEntries(ks.filter(k=>k in store).map(k=>[k,store[k]]))};
+let id=0,rev=1;const Utilities={getUuid:()=>String(++id),newBlob:s=>({getBytes:()=>s})},DriveApp={getFileById:()=>({getLastUpdated:()=>new Date(rev)})};
+const sha256Mail_=s=>s,tabKey_=c=>c.id+':'+c.gid;
+const epoch=perfEpoch_(cache,false);assert.equal(perfEpoch_(cache,false),epoch);
+const tabs=[{id:'A',gid:1}],key=perfKey_(epoch,'recipients',tabs,tabs,[]);
+const data={selectedRows:[{name:'ท'.repeat(50000)}],packages:[],warnings:[],summary:{total:1}};
+perfWrite_(cache,key,data);assert.deepEqual(perfRead_(cache,key),data);
+const m=JSON.parse(store[key]);delete store[key+':'+m.nonce+':0'];assert.equal(perfRead_(cache,key),null);
+perfWrite_(cache,key,data);const expired=JSON.parse(store[key]);expired.at=Date.now()-46000;store[key]=JSON.stringify(expired);assert.equal(perfRead_(cache,key),null);
+rev++;assert.notEqual(perfKey_(epoch,'recipients',tabs,tabs,[]),key);
+assert.notEqual(perfEpoch_(cache,true),epoch);assert.equal(perfRead_(null,key),null);
+let reads=0;const sh={getRange:(row,col,n,w)=>({getDisplayValues:()=>{reads++;return Array.from({length:n},(_,i)=>Array.from({length:w},(_,j)=>String(row+i)+':'+(col+j)))}})};
+const grouped=perfDisplayColumns_(sh,2,2,[1,3,4,0]);assert.equal(reads,1);assert.deepEqual(grouped.get(3),['2:3','3:3']);
+reads=0;perfDisplayColumns_(sh,2,2,[1,99]);assert.equal(reads,2);
+`)(assert);
+assert.ok(html.includes('function refreshAfterWrite(){load(true,true)}'));
+assert.ok(!html.includes('function show(k){if(working)return;'));
+assert.ok(!html.includes('await load()'));
+assert.ok(src.includes('const outcome=enqueueApproved_('));
+console.log('V4.16 display-cache, revision, missing/expired chunk, batch-read and nonblocking refresh checks passed.');

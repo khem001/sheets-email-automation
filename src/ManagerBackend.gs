@@ -1,5 +1,5 @@
 /** Private Discord email console. All public endpoints authenticate the installer. */
-function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.15 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
+function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.16 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
 function sheetId_(url){const m=String(url).trim().match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)(?:\/|$)/);if(!m)throw Error('Use a Google Sheets link.');return m[1]}
 function getSheet_(id,gid){const ss=SpreadsheetApp.openById(id),sh=ss.getSheets().find(s=>s.getSheetId()===Number(gid));if(!sh)throw Error('Sheet not found.');return sh}
 function headers_(sh){return sh.getLastColumn()?sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(x=>x.trim()):[]}
@@ -88,13 +88,62 @@ function queryOptions_(input){
  const f=input||{};
  return {q:String(f.q||'').trim().toLowerCase().slice(0,200),package:String(f.package||'').trim().slice(0,500),customer:String(f.customer||'').trim().slice(0,200),status:['sent','pending','review','duplicate','invalid'].includes(f.status)?f.status:'all',sort:['nameAsc','nameDesc','recent'].includes(f.sort)?f.sort:'row',size:[25,50,100,200].includes(Number(f.size))?Number(f.size):100};
 }
+
+// V4.16: ephemeral, owner-scoped DISPLAY cache only. Never used by delivery authorization.
+const PERF_TTL=45,PERF_PART=22000,PERF_MAX_PARTS=64;
+function perfCache_(){try{return CacheService.getUserCache()}catch(_){return null}}
+function perfEpoch_(cache,force){
+ if(!cache)return null;
+ try{let e=cache.get('sbr416:epoch');if(force||!e){e=Utilities.getUuid();cache.put('sbr416:epoch',e,600)}return e}catch(_){return null}
+}
+function perfKey_(epoch,view,selected,registered,audits){
+ if(!epoch)return null;
+ try{
+  const revisions=[...new Set(registered.map(c=>c.id))].sort().map(id=>[id,DriveApp.getFileById(id).getLastUpdated().getTime()]);
+  return 'sbr416:'+sha256Mail_(Utilities.newBlob(JSON.stringify([epoch,view,selected.map(tabKey_),registered,audits,revisions])).getBytes());
+ }catch(_){return null}
+}
+function perfRead_(cache,key){
+ if(!cache||!key)return null;
+ try{
+  const m=JSON.parse(cache.get(key)||'null');
+  if(!m||!Number.isInteger(m.parts)||m.parts<1||m.parts>PERF_MAX_PARTS||!m.nonce||Date.now()-m.at>=PERF_TTL*1000)return null;
+  const keys=Array.from({length:m.parts},(_,i)=>key+':'+m.nonce+':'+i),all=cache.getAll(keys);
+  if(keys.some(k=>typeof all[k]!=='string'))return null;
+  const value=JSON.parse(keys.map(k=>all[k]).join(''));
+  return Array.isArray(value.selectedRows)&&Array.isArray(value.packages)&&Array.isArray(value.warnings)&&value.summary?value:null;
+ }catch(_){return null}
+}
+function perfWrite_(cache,key,value){
+ if(!cache||!key)return;
+ try{
+  const raw=JSON.stringify(value),parts=Math.ceil(raw.length/PERF_PART);
+  if(!parts||parts>PERF_MAX_PARTS)return;
+  const nonce=Utilities.getUuid(),chunks={};
+  for(let i=0;i<parts;i++)chunks[key+':'+nonce+':'+i]=raw.slice(i*PERF_PART,(i+1)*PERF_PART);
+  cache.putAll(chunks,PERF_TTL);
+  cache.put(key,JSON.stringify({nonce,parts,at:Date.now()}),PERF_TTL);
+ }catch(_){/* Eviction, quota, and cache outage must not break a live read. */}
+}
+// Read contiguous mapped display columns together when the span is economical.
+function perfDisplayColumns_(sh,row,n,columns){
+ const cols=[...new Set(columns.filter(Boolean))],out=new Map();
+ if(!cols.length)return out;
+ const lo=Math.min(...cols),hi=Math.max(...cols),width=hi-lo+1;
+ if(width<=32&&width<=cols.length*4&&n*width<=64000){
+  const matrix=sh.getRange(row,lo,n,width).getDisplayValues();
+  for(const c of cols)out.set(c,matrix.map(r=>r[c-lo]));
+ }else for(const c of cols)out.set(c,sh.getRange(row,c,n,1).getDisplayValues().flat());
+ return out;
+}
+
 function recipientIndex_(sh,c,deadline){
  deadline=deadline||readDeadline_();
  const count=Math.max(0,sh.getLastRow()-1);
  const rows=[],freq=new Map(),packages=new Set(),summary={total:0,sent:0,pending:0,review:0,duplicate:0,invalid:0};
  for(let start=0;start<count;start+=2000){
   checkReadTime_(deadline);
-  const n=Math.min(2000,count-start),read=col=>col?sh.getRange(start+2,col,n,1).getDisplayValues().flat():Array(n).fill('');
+  const n=Math.min(2000,count-start),columns=perfDisplayColumns_(sh,start+2,n,[c.nameCol,c.emailCol,c.statusCol,c.packageCol,c.noteCol,c.legacySentCol,c.eligibilityCol]),read=col=>columns.get(col)||Array(n).fill('');
   const names=read(c.nameCol),emails=read(c.emailCol),statuses=read(c.statusCol),pkg=read(c.packageCol),notes=read(c.noteCol),legacy=read(c.legacySentCol),eligibility=read(c.eligibilityCol),boxes=sh.getRange(start+2,c.sendCol,n,1).getValues().flat();
   for(let i=0;i<n;i++){
    if(!names[i].trim()&&!emails[i].trim())continue;
@@ -118,16 +167,20 @@ function filterRows_(rows,f){
  return filtered;
 }
 function publicTab_(c){return {id:c.id,gid:c.gid,sheet:c.sheet,label:tabLabel_(c),workbookName:c.workbookName||'',mode:c.mode,nameCol:c.nameCol,emailCol:c.emailCol,packageCol:c.packageCol||0,noteCol:c.noteCol||0,nicknameCol:c.nicknameCol||0,phoneCol:c.phoneCol||0,purchaseCol:c.purchaseCol||0,sendCol:c.sendCol,statusCol:c.statusCol,legacyUpgrade:!!c.legacyUpgrade,eligibilityCol:c.eligibilityCol||0,allowedStatuses:c.allowedStatuses||[],eligibilityReady:!needsEligibility_(c)||eligibilityReady_(c)}}
-function managerState(view,offset,filters){
- admin_();const tabs=tabs_(),publicTabs=tabs.map(publicTab_);
+function managerState(view,offset,filters,options){
+ admin_();const cache=perfCache_(),epoch=perfEpoch_(cache,options?.force===true),registered=registeredTabs_(),tabs=registered.filter(c=>!c.detached),publicTabs=tabs.map(publicTab_);
  if(view==='editor')return managerEditorState_();
- if(view==='settings'||view==='sheets')return {connected:!!tabs.length,tabs:publicTabs,detached:registeredTabs_().filter(c=>c.detached).map(publicTab_),connection:publicTabs[0]||null,mode:'OFF',...(view==='settings'?{readiness:readiness_()}: {})};
+ if(view==='settings'||view==='sheets')return {connected:!!tabs.length,tabs:publicTabs,detached:registered.filter(c=>c.detached).map(publicTab_),connection:publicTabs[0]||null,mode:'OFF',...(view==='settings'?{readiness:readiness_()}: {})};
  if(!tabs.length)return {connected:false,tabs:[],...(view==='dashboard'?{usage:gmailUsage_()}: {})};
  if(!['dashboard','recipients'].includes(view))throw Error('Unknown view.');
  const target=String(filters?.tab??'all'),selected=target==='all'?tabs:[selectTab_(tabs,target)].filter(Boolean);
  if(!selected.length)throw Error('Tab selection changed. Choose a configured tab.');
- const selectedRows=[],packages=new Set(),freq=new Map(),delivered=new Set(),warnings=[];
- const deadline=readDeadline_(),books=new Map(),f=queryOptions_(filters);const book=c=>{if(!books.has(c.id))books.set(c.id,SpreadsheetApp.openById(c.id));return books.get(c.id)};
+ const audits=retryAudits_(),key=perfKey_(epoch,view,selected,registered,audits),cached=options?.force===true?null:perfRead_(cache,key);
+ let selectedRows,packages,warnings,summary;
+ const f=queryOptions_(filters),deadline=readDeadline_();
+ if(cached){selectedRows=cached.selectedRows;packages=new Set(cached.packages);warnings=cached.warnings;summary=cached.summary;}else{
+ selectedRows=[];packages=new Set();warnings=[];const freq=new Map(),delivered=new Set();
+ const books=new Map();const book=c=>{if(!books.has(c.id))books.set(c.id,SpreadsheetApp.openById(c.id));return books.get(c.id)};
  // For consistent dashboard and recipient totals, selected-tab views read only email/status evidence from other registered tabs.
  const crossTab=true;
  const track=(key,terminal)=>{if(!validEmail_(key))return;freq.set(key,(freq.get(key)||0)+1);if(terminal)delivered.add(key)};
@@ -143,7 +196,7 @@ function managerState(view,offset,filters){
  if(crossTab&&selectedRows.length){
   const wanted=new Set(selectedRows.map(r=>emailKey_(r.email)).filter(validEmail_));
   const selectedKeys=new Set(selected.map(tabKey_));
-  for(const c of registeredTabs_().filter(t=>!selectedKeys.has(tabKey_(t)))){
+  for(const c of registered.filter(t=>!selectedKeys.has(tabKey_(t)))){
    checkReadTime_(deadline);const sh=source_(c,book(c)),count=Math.max(0,sh.getLastRow()-1);
    for(let start=0;start<count;start+=2000){
     checkReadTime_(deadline);const n=Math.min(2000,count-start),read=col=>sh.getRange(start+2,col,n,1).getDisplayValues().flat();
@@ -154,15 +207,17 @@ function managerState(view,offset,filters){
    }
   }
  }
- const audits=retryAudits_(),auditIndex=new Map();for(const a of audits){if(!auditIndex.has(a.emailKey))auditIndex.set(a.emailKey,[]);auditIndex.get(a.emailKey).push(a)}
- const summary={total:0,sent:0,pending:0,review:0,duplicate:0,invalid:0};
+ const auditIndex=new Map();for(const a of audits){if(!auditIndex.has(a.emailKey))auditIndex.set(a.emailKey,[]);auditIndex.get(a.emailKey).push(a)}
+ summary={total:0,sent:0,pending:0,review:0,duplicate:0,invalid:0};
  for(const row of selectedRows){const key=emailKey_(row.email);const archived=archivedOther_(auditIndex.get(key)||[],row,row.row,row.email);row.duplicate=(freq.get(key)||0)>1||archived;row.duplicateDelivery=((freq.get(key)||0)>1&&delivered.has(key)||archived)&&!row.legacySent&&retryable_(row.status);if(row.duplicateDelivery){row.locked=true;row.category='review'}summary.total++;summary[row.category]++;if(row.duplicate)summary.duplicate++;if(row.invalid)summary.invalid++}
  checkReadTime_(deadline);
- const base={connected:true,tabs:publicTabs,mode:selected.length===1?selected[0].mode:'MULTI',sheet:selected.map(tabLabel_).join(', '),summary,duplicateScope:crossTab?'all':'selected'};
+ if(key&&key===perfKey_(epoch,view,selected,registered,audits))perfWrite_(cache,key,{selectedRows,packages:[...packages],warnings,summary});
+ }
+ const base={connected:true,tabs:publicTabs,mode:selected.length===1?selected[0].mode:'MULTI',sheet:selected.map(tabLabel_).join(', '),summary,duplicateScope:'all'};
  if(view==='dashboard')return {...base,usage:gmailUsage_(),total:summary.total,charts:dashboardCharts_(selectedRows,selected)};
  const filtered=filterRows_(selectedRows,f),total=filtered.length;checkReadTime_(deadline);
  offset=Math.max(0,Math.floor((Number(offset)||0)/f.size)*f.size);offset=Math.min(offset,Math.max(0,Math.floor((total-1)/f.size)*f.size));
- const items=filtered.slice(offset,offset+f.size),activeJob=queueActive_(),jobs=new Map(queueJobs_().map(j=>[j.key,j]));
+ const items=filtered.slice(offset,offset+f.size).map(r=>({...r})),activeJob=queueActive_(),jobs=new Map(queueJobs_().map(j=>[j.key,j]));
  for(const row of items){const key=queueKey_(row,row.row),j=jobs.get(key);row.queueState=activeJob?.key===key?'active':j?'pending':'';row.queueKind=j?.kind||'';if(row.queueState)row.locked=true;}
  return {...base,total,offset,size:f.size,items,customerStatuses:[...new Set(selectedRows.map(r=>r.eligibility).filter(Boolean))].sort().slice(0,200),packages:[...packages].sort((a,b)=>a.localeCompare(b,'th')).slice(0,500),packageOverflow:packages.size>500||warnings.includes('packageOverflow'),packageMappingWarning:warnings.includes('packageMapping'),packageMapped:selected.some(c=>c.packageCol)};
 }
@@ -282,13 +337,14 @@ function triggerReady_(c){
 function readiness_(){
  const account=admin_(),expected=props_().getProperty('SBR_SENDER_EMAIL')||'';
  let templateReady=false;try{const m=message_();compose_(m);templateReady=true}catch(_){}
+ const managed=managedTriggers_(),books=new Map();
  const tabs=tabs_().map(c=>{
   let sourceReady=false,triggerReady=false;
-  try{source_(c);sourceReady=true}catch(_){}
-  try{triggerReady=triggerReady_(c)}catch(_){}
+  try{if(!books.has(c.id))books.set(c.id,SpreadsheetApp.openById(c.id));source_(c,books.get(c.id));sourceReady=true}catch(_){}
+  try{const ts=managed.filter(t=>t.getTriggerSourceId()===c.id);triggerReady=ts.length===1&&ts[0].getUniqueId()===c.uid}catch(_){}
   return {id:c.id,gid:c.gid,sheet:c.sheet,sourceReady,triggerReady,triggerVersion:c.triggerVersion||0,eligibilityReady:!needsEligibility_(c)||eligibilityReady_(c)};
  });
- const activeIds=new Set(tabs.map(c=>c.id)),managed=managedTriggers_();
+ const activeIds=new Set(tabs.map(c=>c.id));
  return {account,expected,senderReady:senderReady_(),templateReady,gmailReady:gmailAuthorizationReady_(),gmailBlock:gmailBlock_(),queue:queueStatus_(),migration:migrationStatus_(),tabs,triggerCount:managed.length,orphanCount:managed.filter(t=>!activeIds.has(t.getTriggerSourceId())).length};
 }
 function managerPinSender(expected){
