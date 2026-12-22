@@ -6,7 +6,7 @@ const data={},p={getProperty:k=>data[k]??null,setProperty:(k,v)=>{data[k]=v},get
 props_=()=>p;
 const now=Date.UTC(2026,11,16,4,0,30);
 recordGmailAccepted_(now-1000);recordGmailAccepted_(now-60000);recordGmailAccepted_(now-24*3600000);
-let u=gmailUsage_(now);assert.equal(u.accepted24h,2);assert.equal(u.remaining,null);assert.equal(u.daily['2026-12-16'],2);
+let u=gmailUsage_(now);assert.equal(u.accepted24h,2);assert.equal(u.remaining,null);assert.equal(u.daily,undefined);
 assert.equal(gmailFailureKind_(Error('403 insufficient permission')),'AUTH');
 assert.equal(recordGmailFailure_(Error('429 mail sending limit'),now),'DAILY_LIMIT');assert.equal(gmailBlock_(now).kind,'DAILY_LIMIT');assert.equal(gmailBlock_(now+3600001),null);
 assert.equal(recordGmailFailure_(Error('503 unavailable'),now),'UNCERTAIN');

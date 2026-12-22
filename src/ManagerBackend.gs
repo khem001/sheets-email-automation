@@ -182,10 +182,10 @@ function perfEditor_(options){
  return {...managerEditorState_(),displayRevision:revision,displayCheckedAt:now};
 }
 function managerState(view,offset,filters,options){
- admin_();if(view==='editor')return perfEditor_(options);
+ const sender=admin_();if(view==='editor')return perfEditor_(options);
  const registered=registeredTabs_(),tabs=registered.filter(c=>!c.detached),publicTabs=tabs.map(publicTab_);
  if(view==='settings'||view==='sheets')return {connected:!!tabs.length,tabs:publicTabs,detached:registered.filter(c=>c.detached).map(publicTab_),connection:publicTabs[0]||null,mode:'OFF',...(view==='settings'?{readiness:readiness_(tabs)}: {})};
- if(!tabs.length)return {connected:false,tabs:[],...(view==='dashboard'?{usage:gmailUsage_()}: {})};
+ if(!tabs.length)return {connected:false,tabs:[],...(view==='dashboard'?{usage:gmailUsage_(),sender}: {})};
  if(!['dashboard','recipients'].includes(view))throw Error('Unknown view.');
  const target=String(filters?.tab??'all'),selected=target==='all'?tabs:[selectTab_(tabs,target)].filter(Boolean);
  if(!selected.length)throw Error('Tab selection changed. Choose a configured tab.');
@@ -228,7 +228,7 @@ function managerState(view,offset,filters,options){
  if(key&&key===perfKey_(epoch,view,selected,registered,audits))perfWrite_(cache,key,{selectedRows,packages:[...packages],warnings,summary});
  }
  const base={connected:true,tabs:publicTabs,mode:selected.length===1?selected[0].mode:'MULTI',sheet:selected.map(tabLabel_).join(', '),summary,duplicateScope:'all'};
- if(view==='dashboard')return {...base,usage:gmailUsage_(),total:summary.total,charts:dashboardCharts_(selectedRows,selected)};
+ if(view==='dashboard')return {...base,usage:gmailUsage_(),sender,total:summary.total,charts:dashboardCharts_(selectedRows,selected)};
  const filtered=filterRows_(selectedRows,f),total=filtered.length;checkReadTime_(deadline);
  offset=Math.max(0,Math.floor((Number(offset)||0)/f.size)*f.size);offset=Math.min(offset,Math.max(0,Math.floor((total-1)/f.size)*f.size));
  const items=filtered.slice(offset,offset+f.size).map(r=>({...r})),activeJob=queueActive_(),jobs=new Map(queueJobs_().map(j=>[j.key,j]));
@@ -374,17 +374,9 @@ function managerPinSender(expected){
 
 /** Counts rows, not inferred need for email. Historical dates only from known delivery records. */
 function dashboardCharts_(rows,tabs){
- const daily={},byTab=tabs.map(c=>({gid:c.gid,sheet:tabLabel_(c),total:0,sent:0,pending:0,review:0})),index=new Map(tabs.map((c,i)=>[tabKey_(c),byTab[i]]));
- let undated=0;
- for(const row of rows){
-  const t=index.get(tabKey_(row));if(t){t.total++;t[row.category]++}
-  if(row.category==='sent'){
-   const m=statusCode_(row.status)==='SENT'&&String(row.status).match(/\| (\d{4}-\d{2}-\d{2}) \d{2}:\d{2}:\d{2}$/);
-   if(m)daily[m[1]]=(daily[m[1]]||0)+1;else undated++;
-  }
- }
- const today=Utilities.formatDate(new Date(),'Asia/Bangkok','yyyy-MM-dd');
- return {daily,byTab,undated,today};
+ const byTab=tabs.map(c=>({gid:c.gid,sheet:tabLabel_(c),total:0,sent:0,pending:0,review:0})),index=new Map(tabs.map((c,i)=>[tabKey_(c),byTab[i]]));
+ for(const row of rows){const t=index.get(tabKey_(row));if(t){t.total++;t[row.category]++}}
+ return {byTab};
 }
 function managerSaveAutomation(gid,allowed,enable){
  admin_();const values=normalizeAllowedStatuses_(allowed);

@@ -1,0 +1,24 @@
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const code=fs.readFileSync('src/Code.gs','utf8'),html=fs.readFileSync('src/Manager.html','utf8');
+assert.ok(!html.includes('chartKind'));assert.ok(!html.includes('renderDaily'));assert.ok(!html.includes('2,000 ฉบับ'));assert.ok(html.includes('dashboardSender'));assert.ok(!/Discord Bot|Discord Manager|Bot Token/i.test(html));
+new Function('assert',code+String.raw`
+const state={},p={getProperty:k=>{single++;return state[k]??null},getProperties:()=>{all++;return {...state}}};
+let single=0,all=0;props_=()=>p;
+const a={id:'A',gid:7,sheet:'07',mode:'ON',localImportVersion:49,deliveryVersion:411};
+const key=TAB_PREFIX+'A:7';state[key]=JSON.stringify(a);
+queueWorkerContext_=true;
+assert.equal(tab_('A',7).mode,'ON');assert.equal(all,0);
+state[key]=JSON.stringify({...a,mode:'OFF'});assert.equal(tab_('A',7).mode,'OFF');assert.equal(all,0);
+state[key]=JSON.stringify({...a,detached:true});assert.equal(tab_('A',7),null);
+state[key]=JSON.stringify({...a,id:'B'});assert.throws(()=>tab_('A',7),/identity/);
+state[key]=JSON.stringify(a);queueWorkerContext_=false;
+let reads=0,legacyReads=0,finds=0;const other={id:'A',gid:8,emailCol:4,statusCol:13,legacySentCol:14},hit={getRow:()=>2,getDisplayValue:()=> 'a@example.invalid'};
+const finder={useRegularExpression:()=>finder,matchCase:()=>finder,matchEntireCell:()=>finder,matchFormulaText:()=>finder,findAll:()=>{finds++;return [hit]}};
+let status='SENT',legacy='';
+const sh={getLastRow:()=>3,getRange:(row,col)=>col===4?{createTextFinder:()=>finder}:col===13?{getDisplayValue:()=>{reads++;return status}}:{getValue:()=>{legacyReads++;return legacy}}};
+registeredTabs_=()=>[other];retryAudits_=()=>[];deliveryBook_=()=>({});source_=()=>sh;
+assert.equal(duplicateDelivery_(a,2,'a@example.invalid'),true);assert.equal(legacyReads,0);
+status='';legacy='old';assert.equal(duplicateDelivery_(a,2,'a@example.invalid'),true);assert.equal(legacyReads,1);
+legacy='';assert.equal(duplicateDelivery_(a,2,'a@example.invalid'),false);assert.equal(finds,3);
+`)(assert);
+console.log('V4.20 focused dashboard, live tab lookup and duplicate evidence checks passed.');

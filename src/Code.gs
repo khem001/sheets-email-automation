@@ -1,4 +1,4 @@
-/** SBR Email Automation V4.19 — email-only, manual approval, durable FIFO and immediate dispatch. */
+/** SBR Email Automation V4.20 — email-only, durable FIFO, fast dispatch and focused dashboard. */
 const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมลอัตโนมัติ',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','ON']});
 function props_(){return PropertiesService.getScriptProperties()}
 // The web deployment is explicitly MYSELF / USER_DEPLOYING.
@@ -9,7 +9,7 @@ function admin_(){
  if(expected&&owner!==expected.trim().toLowerCase())throw Error('Incorrect execution account.');
  return owner;
 }
-function senderReady_(){try{const expected=String(props_().getProperty('SBR_SENDER_EMAIL')||'').trim().toLowerCase();return !!expected&&admin_()===expected}catch(_){return false}}
+function senderReady_(){try{const expected=String(props_().getProperty('SBR_SENDER_EMAIL')||'').trim().toLowerCase();return !!expected&&String(Session.getEffectiveUser().getEmail()||'').trim().toLowerCase()===expected}catch(_){return false}}
 function eligibilityReady_(c){return !!(c&&c.eligibilityCol&&Array.isArray(c.allowedStatuses)&&c.allowedStatuses.length)}
 function eligibilityAllowed_(c,value){return eligibilityReady_(c)&&c.allowedStatuses.includes(String(value||'').trim())}
 function needsEligibility_(c){return Number(c.localImportVersion)>=49?!!(Array.isArray(c.allowedStatuses)&&c.allowedStatuses.length):Number(c.localImportVersion)>=47||!!c.eligibilityCol}
@@ -20,13 +20,22 @@ const TAB_PREFIX='DISCORD_TAB_V33:';
 function manualConfig_(c){const {testTo,...rest}=c;return {...rest,mode:c.mode==='ON'?'ON':'OFF'}}
 function registeredTabs_(all){
  all=all||props_().getProperties();
- const tabs=Object.keys(all).filter(k=>k.startsWith(TAB_PREFIX)).map(k=>{const c=JSON.parse(all[k]);return manualConfig_({...c,mode:!c.detached&&c.localImportVersion===49&&c.deliveryVersion===411?c.mode:'OFF'})});
+ const tabs=Object.keys(all).filter(k=>k.startsWith(TAB_PREFIX)).map(k=>decodeRegisteredTab_(all[k]));
  if(tabs.length)return tabs.sort((a,b)=>String(a.sheet).localeCompare(String(b.sheet),'th',{numeric:true}));
  const old=config_();return old?[manualConfig_({...old,mode:'OFF',legacyUpgrade:true})]:[];
 }
 // Detached mappings retain source delivery evidence but never appear as sendable tabs.
 function tabs_(){return registeredTabs_().filter(c=>!c.detached)}
+function decodeRegisteredTab_(raw){const c=JSON.parse(raw);return manualConfig_({...c,mode:!c.detached&&c.localImportVersion===49&&c.deliveryVersion===411?c.mode:'OFF'})}
 function registeredTab_(id,gid){return registeredTabs_().find(c=>c.id===id&&c.gid===Number(gid))||null}
+function workerRegisteredTab_(id,gid){
+ // Exact live property lookup in the send path. Keep legacy fallback and identity checks.
+ const raw=props_().getProperty(TAB_PREFIX+id+':'+Number(gid));
+ if(raw==null)return registeredTab_(id,gid);
+ const c=decodeRegisteredTab_(raw);
+ if(c.id!==id||c.gid!==Number(gid))throw Error('Tab identity changed.');
+ return c;
+}
 // A GID is only unique inside its own workbook. Numeric legacy callers are accepted only when unambiguous.
 function tabKey_(c){return c.id?String(c.id)+':'+String(c.gid):String(c.gid)}
 function selectTab_(tabs,key){
@@ -36,7 +45,10 @@ function selectTab_(tabs,key){
  return legacy.length===1?legacy[0]:null;
 }
 function tabLabel_(c){return c.id?c.sheet+' · '+(c.workbookName||String(c.id).slice(-8)):c.sheet}
-function tab_(id,gid){return tabs_().find(c=>c.id===id&&c.gid===Number(gid))||null}
+function tab_(id,gid){
+ if(queueWorkerContext_){const c=workerRegisteredTab_(id,gid);return c&&!c.detached?c:null}
+ return tabs_().find(c=>c.id===id&&c.gid===Number(gid))||null;
+}
 function saveTab_(c){
  const p=props_(),old=config_();
  // Preserve the legacy tab on first V3.3 write, always paused on migration.
@@ -92,8 +104,9 @@ function duplicateDelivery_(c,row,email){
    checkReadTime_(deadline);
    const r=hit.getRow();if(other.id===c.id&&other.gid===c.gid&&r===row)continue;
    if(emailKey_(hit.getDisplayValue())!==normalized)continue;
-   const legacy=other.legacySentCol&&sh.getRange(r,other.legacySentCol).getValue()!=='';
-   if(legacy||!retryable_(sh.getRange(r,other.statusCol).getDisplayValue()))return true;
+   // A terminal status alone is sufficient: avoid another RPC for legacy evidence.
+   if(!retryable_(sh.getRange(r,other.statusCol).getDisplayValue()))return true;
+   if(other.legacySentCol&&sh.getRange(r,other.legacySentCol).getValue()!=='')return true;
   }
  }
  checkReadTime_(deadline);return false;
@@ -318,14 +331,14 @@ function recordGmailAccepted_(now=Date.now()){
  }
 }
 function gmailUsage_(now=Date.now()){
- const p=props_(),all=p.getProperties(),daily={},minuteNow=Math.floor(now/60000),first=minuteNow-1439;
- let last24=0;for(const k of Object.keys(all)){
-  if(!k.startsWith(GMAIL_USAGE_PREFIX))continue;
-  const hour=Number(k.slice(GMAIL_USAGE_PREFIX.length));if(!Number.isSafeInteger(hour))throw Error('Invalid usage key.');
-  const values=usageBucket_(all[k]);
-  for(let i=0;i<60;i++){const n=values[i],minute=hour*60+i;if(!n||minute>minuteNow)continue;if(minute>=first)last24+=n;const day=new Date(minute*60000+7*3600000).toISOString().slice(0,10);daily[day]=(daily[day]||0)+n}
+ const p=props_(),all=p.getProperties(),minuteNow=Math.floor(now/60000),first=minuteNow-1439;
+ let last24=0;
+ // Historical buckets stay untouched, but the dashboard needs only this rolling window.
+ for(let hour=Math.floor(first/60);hour<=Math.floor(minuteNow/60);hour++){
+  const values=usageBucket_(all[GMAIL_USAGE_PREFIX+hour]);
+  for(let i=Math.max(0,first-hour*60);i<=Math.min(59,minuteNow-hour*60);i++)last24+=values[i];
  }
- return {accepted24h:last24,daily,startedAt:Number(all[GMAIL_USAGE_START]||0)||null,checkedAt:now,remaining:null,block:gmailBlock_(now),resolution:'minute'};
+ return {accepted24h:last24,startedAt:Number(all[GMAIL_USAGE_START]||0)||null,checkedAt:now,remaining:null,block:gmailBlock_(now),resolution:'minute'};
 }
 const GMAIL_RAW_JSON_LIMIT=4*1024*1024;
 function gmailSendTransport_(raw,threadId){

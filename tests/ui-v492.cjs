@@ -10,7 +10,7 @@ new Function('assert',src+String.raw`
 const Utilities={formatDate:()=> '2026-12-15'};
 const sent={gid:1,status:'SENT | 2026-12-14 09:00:00',category:'sent'},legacy={gid:2,status:'',legacySent:true,category:'sent'},pending={gid:1,status:'',category:'pending'},review={gid:2,status:'REVIEW_REQUIRED',category:'review'};
 const charts=dashboardCharts_([sent,legacy,pending,review],[{gid:1,sheet:'07'},{gid:2,sheet:'08'}]);
-assert.deepEqual(charts.daily,{'2026-12-14':1});assert.equal(charts.undated,1);assert.equal(charts.today,'2026-12-15');assert.deepEqual(charts.byTab,[{gid:1,sheet:'07',total:2,sent:1,pending:1,review:0},{gid:2,sheet:'08',total:2,sent:1,pending:0,review:1}]);
+assert.deepEqual(Object.keys(charts),['byTab']);assert.deepEqual(charts.byTab,[{gid:1,sheet:'07',total:2,sent:1,pending:1,review:0},{gid:2,sheet:'08',total:2,sent:1,pending:0,review:1}]);
 assert.equal(needsEligibility_({localImportVersion:49,eligibilityCol:10,allowedStatuses:[]}),false);
 assert.equal(needsEligibility_({localImportVersion:49,eligibilityCol:10,allowedStatuses:['allowed']}),true);
 assert.equal(rowCategory_({email:'a@example.invalid',status:'',eligible:false,checked:false}), 'pending');
