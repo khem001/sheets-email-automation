@@ -39,6 +39,18 @@ function readViewState(quiet,view,offset,f,options){
 }
 function toast(s){if(statusResult?.kind==='error')return;statusEpoch++;statusResult={kind:'success',text:String(s)};renderStatus()}
 function sendOutcome(code){const label=statusLabels[code]||code;if(code==='SENT'||code==='QUEUED'||code==='QUEUE_CANCEL_REQUESTED'){toast(label);return}err(label)}
+// One best-effort fast-start request for approved jobs only. No idle polling or auto-retry.
+let deliveryKick=null;
+function startApprovedDelivery(){
+ if(deliveryKick)return deliveryKick;
+ deliveryKick=quietCall('managerStartApprovedQueue').then(result=>{
+  if(result?.processed>0){
+   for(const v of ['dashboard','recipients','settings']){dirtyViews.add(v);viewRevision.set(v,(viewRevision.get(v)||0)+1)}
+   if(active==='recipients'||active==='dashboard')load(true,true);
+  }
+ }).catch(()=>{/* Do not repeat the approval; existing queue recovery remains available. */}).finally(()=>{deliveryKick=null});
+ return deliveryKick;
+}
 function ask(title,s){const d=$('confirm');$('confirmTitle').textContent=title;$('confirmText').textContent=s;return new Promise(resolve=>{d.returnValue='no';d.addEventListener('close',()=>resolve(d.returnValue==='yes'),{once:true});$('yes').onclick=()=>d.close('yes');$('no').onclick=()=>d.close('no');d.showModal()})}
 function err(e){statusEpoch++;statusResult={kind:'error',text:e?.message||String(e)};renderStatus()}
 async function action(fn){if(working)return;if((active==='editor'||active==='settings')&&dirtyViews.has(active)){err('กำลังโหลดข้อมูลล่าสุด…');return;}working=true;clearStatus();const trigger=document.activeElement,button=trigger?.tagName==='BUTTON'&&!trigger.closest('#confirm')?trigger:null;const wasDisabled=button?.disabled;if(button)button.disabled=true;try{await fn()}catch(e){err(e)}finally{if(button&&button.isConnected&&!wasDisabled)button.disabled=false;working=false;if(pendingQuery){pendingQuery=false;if(active==='recipients')load()}}}
@@ -103,9 +115,9 @@ function recipients(data){const selected=$('filterEligible').value,items=data.it
     await call('managerResetDelivery',{snapshot:row,confirmed:true});refreshAfterWrite('delivery');toast('ล้างสถานะแล้ว · ยังไม่ได้ส่งอีเมล');
    });st.append(reset);
   }
- if(!row.queueState&&status.code==='FIRST_SENT'&&row.mode==='ON'&&row.eligible!==false){const resume=document.createElement('button');resume.className='secondary';resume.textContent='ส่งฉบับที่ 2 ต่อ';resume.onclick=()=>action(async()=>{if(!await ask('ยืนยันส่งฉบับที่ 2 เท่านั้น',row.email))return;try{const result=await call('managerResumeFollowup',row);sendOutcome(result.outcome)}finally{refreshAfterWrite('delivery')}});send.append(resume)}
+ if(!row.queueState&&status.code==='FIRST_SENT'&&row.mode==='ON'&&row.eligible!==false){const resume=document.createElement('button');resume.className='secondary';resume.textContent='ส่งฉบับที่ 2 ต่อ';resume.onclick=()=>action(async()=>{if(!await ask('ยืนยันส่งฉบับที่ 2 เท่านั้น',row.email))return;try{const result=await call('managerResumeFollowup',row);sendOutcome(result.outcome);if(result.outcome==='QUEUED')startApprovedDelivery()}finally{refreshAfterWrite('delivery')}});send.append(resume)}
  if(row.queueState!=='active'&&(row.queueState==='pending'||pendingCheckbox(row,status.code))){const reset=document.createElement('button');reset.className='secondary';reset.textContent=row.queueState==='pending'||status.code==='QUEUED'?'ยกเลิกคิว':'ล้างติ๊กค้าง';reset.onclick=()=>action(async()=>{if(await ask(reset.textContent,'ยกเลิกคำขอที่ยังไม่เริ่มส่ง ไม่ลบประวัติ หากเริ่มส่งไปแล้วระบบจะไม่อนุญาตให้ล้าง')){await call('managerResetPendingCheckbox',row);refreshAfterWrite('delivery')}});send.append(reset)}
- box.onchange=()=>{box.checked=!!row.checked;action(async()=>{if(current!==data||active!=='recipients'||data.filterKey!==JSON.stringify(filters()))return;if(!await ask(status.code==='RETRY_READY'?'ยืนยันส่งใหม่':'ยืนยันการส่งอีเมลจริง',row.name+'\n'+row.email))return;if(active!=='recipients'||data.filterKey!==JSON.stringify(filters()))throw Error('Row changed. Refresh.');box.disabled=true;let localRow=false;try{const result=await call('managerApprove',row);if(current===data&&active==='recipients'&&result.row){Object.assign(row,result.row);if(result.outcome==='QUEUED'){row.queueState='pending';row.queueKind='first';row.locked=true}recipients(data);localRow=result.outcome==='QUEUED'&&filters().status==='all'}sendOutcome(result.outcome)}finally{refreshAfterWrite('delivery',localRow)}})};$('rows').append(tr)
+ box.onchange=()=>{box.checked=!!row.checked;action(async()=>{if(current!==data||active!=='recipients'||data.filterKey!==JSON.stringify(filters()))return;if(!await ask(status.code==='RETRY_READY'?'ยืนยันส่งใหม่':'ยืนยันการส่งอีเมลจริง',row.name+'\n'+row.email))return;if(active!=='recipients'||data.filterKey!==JSON.stringify(filters()))throw Error('Row changed. Refresh.');box.disabled=true;let localRow=false;try{const result=await call('managerApprove',row);if(current===data&&active==='recipients'&&result.row){Object.assign(row,result.row);if(result.outcome==='QUEUED'){row.queueState='pending';row.queueKind='first';row.locked=true}recipients(data);localRow=result.outcome==='QUEUED'&&filters().status==='all'}sendOutcome(result.outcome);if(result.outcome==='QUEUED')startApprovedDelivery()}finally{refreshAfterWrite('delivery',localRow)}})};$('rows').append(tr)
  }
  if(!items.length)$('rows').innerHTML='<tr><td colspan="6" class="empty">ไม่พบรายชื่อ</td></tr>';
  const total=data.total||0,off=data.offset||0,size=data.size||Number($('pageSize').value);$('pageInfo').textContent=total?(off+1)+'–'+Math.min(off+size,total)+' / '+total:'0 รายการ';$('prev').disabled=off===0;$('next').disabled=off+size>=total

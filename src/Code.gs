@@ -1,4 +1,4 @@
-/** SBR Email Automation V4.15 — manual approval, fixed email content from Sheet or web; one shared send engine. */
+/** SBR Email Automation V4.19 — email-only, manual approval, durable FIFO and immediate dispatch. */
 const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมลอัตโนมัติ',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','ON']});
 function props_(){return PropertiesService.getScriptProperties()}
 // The web deployment is explicitly MYSELF / USER_DEPLOYING.
@@ -154,7 +154,7 @@ function handleApprovalEdit(e){
  const row=e.range.getRow(),actor=eventActor_(e),sh0=source_(initial,e.source),expected=snapshot_(sh0,initial,row),turnOn=e.value==='TRUE';
  if(expected.checked!==turnOn)return 'NOT_APPROVED';
  if(turnOn&&(expected.legacySent||(!retryable_(expected.status)&&statusCode_(expected.status)!=='FIRST_SENT')))return 'ALREADY_PROCESSED_OR_REVIEW';
- return queueLock_(()=>{
+ const outcome=queueLock_(()=>{
   const c=select();if(!eventMatches_(e,c))return;
   const sh=source_(c,e.source),current=snapshot_(sh,c,row);
   if(current.checked!==turnOn)return 'NOT_APPROVED';
@@ -168,6 +168,10 @@ function handleApprovalEdit(e){
   if(!retryable_(current.status))return 'ALREADY_PROCESSED_OR_REVIEW';
   return enqueueApproved_(sh,c,row,actor,current);
  });
+ // Approval is durable and the fallback trigger is armed before the immediate worker starts.
+ // Never hold the script lock while sending, and never retry a claimed job on failure.
+ if(turnOn&&outcome==='QUEUED')kickEmailQueue_();
+ return outcome;
 }
 function sendApprovedRow_(sh,c,row,actor,expected){
  const before=snapshot_(sh,c,row),box=sh.getRange(row,c.sendCol),status=sh.getRange(row,c.statusCol);
@@ -356,7 +360,7 @@ function sequenceReceipt_(status){
  if(!r||r.version!==1||!r.id||!r.threadId||!r.email||!r.sender||!r.templateHash||r.replyId)throw Error('First-message receipt missing or completed. Review in Gmail.');
  return r;
 }
-function sequenceRecord_(status,code){status.setValue(statusValue_(code));SpreadsheetApp.flush()}
+function sequenceRecord_(status,code){const started=Date.now();status.setValue(statusValue_(code));SpreadsheetApp.flush();queueTiming_('receipt-write',started)}
 function sequenceReview_(status,code){try{sequenceRecord_(status,code)}catch(_){}}
 function startSequence_(sh,c,row,email,m,raw){
  const status=sh.getRange(row,c.statusCol),sender=admin_();let r,stage='first-send';
@@ -379,7 +383,8 @@ function finishSequence_(sh,c,row,m,r){
  let raw;
  try{
   assertSequenceService_();
-  const parent=Gmail.Users.Messages.get('me',r.id,{format:'metadata',metadataHeaders:['Message-ID','To']});
+  const metadataStarted=Date.now(),parent=Gmail.Users.Messages.get('me',r.id,{format:'metadata',metadataHeaders:['Message-ID','To']});
+  queueTiming_('gmail-parent-metadata',metadataStarted);
   const headers=parent?.payload?.headers||[],get=name=>String(headers.find(h=>String(h.name).toLowerCase()===name.toLowerCase())?.value||'').trim();
   const id=get('Message-ID'),to=get('To').replace(/^.*<([^<>]+)>$/,'$1').trim();
   if(parent.id!==r.id||parent.threadId!==r.threadId||!(parent.labelIds||[]).includes('SENT')||to.toLowerCase()!==r.email.toLowerCase()||!safeRfcId_(id))throw Error('First-message verification failed.');
@@ -499,7 +504,7 @@ function queueEnqueue_(sh,c,row,actor,current,kind){
  // Durable first. A failure between this write and the sheet update cannot send because snapshot validation fails.
  p.setProperty(key,serialized);
  if(kind==='first'){status.setValue(queuedStatus);SpreadsheetApp.flush()}
- // If scheduling fails, preserve the job for an explicit manual wake; never send inline.
+ // Arm a durable fallback before returning approval. A fast-start is attempted only after the lock is released.
  if(!active)queueSchedule_();
  return 'QUEUED';
 }
@@ -548,13 +553,15 @@ function queueRecoverExpired_(active){
  props_().deleteProperty(QUEUE_ACTIVE);
  console.log(JSON.stringify({event:'QUEUE_EXPIRED_CLAIM',token:active.token,automaticRetry:false}));
 }
-function queueClaim_(event){
+function queueClaim_(event,immediate=false){
  const uid=String(event?.triggerUid||''),expected=props_().getProperty(QUEUE_TIMER);
  // Google may already have removed a one-shot trigger from the project listing.
  // Authenticate against the persisted UID, not the live timer list.
  if(uid&&uid!==expected)return null;
- queueClearTimers_();
  const active=queueActive_();
+ // A concurrent fast-start must not consume or replace another worker's watchdog.
+ if(immediate&&active&&active.until>Date.now())return null;
+ queueClearTimers_();
  if(active&&active.until>Date.now()){queueSchedule_(active.until-Date.now()+1000);return null}
  if(active)queueRecoverExpired_(active);
  const jobs=queueJobs_();if(!jobs.length||gmailGate_())return null;
@@ -578,9 +585,22 @@ function queueFinish_(j,continueNow=false){
  if(ready)queueSchedule_();
  return null;
 }
-function runEmailQueue(e){
+function runEmailQueue(e){return drainEmailQueue_(e,false)}
+function kickEmailQueue_(){
+ // Best effort after durable enqueue. The scheduled fallback is retained if a worker is active.
+ try{
+  const active=queueActive_();
+  if(active&&active.until>Date.now())return {processed:0,active:true};
+  return drainEmailQueue_(null,true);
+ }catch(error){
+  console.log(JSON.stringify({event:'EMAIL_KICK_DEFERRED'}));
+  return {processed:0,deferred:true};
+ }
+}
+function managerStartApprovedQueue(){admin_();return kickEmailQueue_()}
+function drainEmailQueue_(e,immediate){
  const started=Date.now();admin_();
- let j=queueLock_(()=>queueClaim_(e));if(!j)return;
+ let j=queueLock_(()=>queueClaim_(e,immediate));if(!j)return {processed:0};
  let completed=0;
  queueWorkerContext_=true;queueMimeAssets_=new WeakMap();queueMailCache_=null;queueBooks_=new Map();
  try{
@@ -599,6 +619,7 @@ function runEmailQueue(e){
    j=queueLock_(()=>queueFinish_(j,ok&&queueBatchContinue_(started,completed,lastMs)));
   }
  }finally{queueWorkerContext_=false;queueMimeAssets_=null;queueMailCache_=null;queueBooks_=null}
+ return {processed:completed};
 }
 function managerWakeQueue(){
  admin_();return queueLock_(()=>{

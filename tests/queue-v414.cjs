@@ -11,7 +11,9 @@ const SpreadsheetApp={flush:()=>{}};
 const ScriptApp={EventType:{CLOCK:'clock'},getProjectTriggers:()=>timers.slice(),deleteTrigger:t=>{timers=timers.filter(x=>x!==t)},newTrigger:name=>({timeBased:()=>({after:ms=>({create:()=>{const id='timer'+(++seq),t={getUniqueId:()=>id,getHandlerFunction:()=>name,getEventType:()=> 'clock'};timers.push(t);return t}})})})};
 const LockService={getScriptLock:()=>({waitLock:()=>{assert.equal(held,false);held=true},releaseLock:()=>{held=false}})};
 props_=()=>p;admin_=()=>c.approvers[0];senderReady_=()=>true;tab_=()=>c;registeredTab_=()=>c;source_=()=>sh;gmailGate_=()=>gate;queueTemplateToken_=()=>template;
-const realSend=sendApprovedRow_,realFinish=finishSequence_,realBatchContinue=queueBatchContinue_;
+const realSend=sendApprovedRow_,realFinish=finishSequence_,realBatchContinue=queueBatchContinue_,realKick=kickEmailQueue_;
+// Keep the established deferred-delivery scenarios; enable the real fast-start below.
+kickEmailQueue_=()=>({processed:0});
 // Preserve the legacy single-job scenarios; exercise real batching separately below.
 queueBatchContinue_=()=>false;
 sendApprovedRow_=(sheet,config,row,actor,s)=>{
@@ -85,6 +87,23 @@ rows[2][12]=false;handleApprovalEdit(ev(2,'FALSE'));rows[2][12]=true;assert.equa
  assert.equal(queueBatchContinue_(Date.now(),QUEUE_BATCH_MAX,1),false);
  assert.equal(queueBatchContinue_(Date.now()-QUEUE_BATCH_SOFT_MS,1,1),false);
  assert.equal(queueBatchContinue_(Date.now(),1,1),true);
+ // A live approval starts the worker immediately, with no scheduled wake needed.
+ kickEmailQueue_=realKick;
+ rows[2]={2:'Fast',4:'fast@example.invalid',12:true,13:''};
+ let fastSent=0;
+ sendApprovedRow_=(sheet,config,row)=>{assert.equal(held,false);assert.ok(queueActive_());fastSent++;rows[row][13]='SENT';return 'SENT'};
+ assert.equal(handleApprovalEdit(ev(2,'TRUE')),'QUEUED');assert.equal(fastSent,1);assert.equal(statusCode_(rows[2][13]),'SENT');assert.equal(timers.length,0);
+ // Concurrent fast-start preserves the active lease and its watchdog.
+ rows[3]={2:'Concurrent',4:'concurrent@example.invalid',12:true,13:''};add(3);
+ const claimed=queueLock_(()=>queueClaim_({triggerUid:timers[0].getUniqueId()})),fastWatchdog=timers[0].getUniqueId();
+ assert.equal(managerStartApprovedQueue().active,true);assert.equal(timers[0].getUniqueId(),fastWatchdog);
+ assert.equal(queueLock_(()=>queueClaim_(null,true)),null);assert.equal(timers[0].getUniqueId(),fastWatchdog);assert.equal(queueActive_().token,claimed.token);
+ assert.equal(queueProcess_(claimed),'SENT');queueLock_(()=>queueFinish_(claimed));assert.equal(fastSent,2);
+ // An old scheduled trigger cannot replay a completed fast-start.
+ runEmailQueue({triggerUid:fastWatchdog});assert.equal(fastSent,2);assert.equal(timers.length,0);
+ // A pending approved job can be kicked by the web without approving any new recipient.
+ rows[4]={2:'Web',4:'web@example.invalid',12:true,13:''};add(4);
+ assert.equal(managerStartApprovedQueue().processed,1);assert.equal(fastSent,3);assert.equal(queueJobs_().length,0);
 
 `)(assert,{log:()=>{}});
 console.log('V4.14 FIFO, no idle timer, cancellation, quota pause and expired claim tests passed.');
