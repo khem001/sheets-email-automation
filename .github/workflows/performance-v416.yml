@@ -1,7 +1,7 @@
 name: V4.16 offline regression
 on:
   push:
-    branches: [feature/performance-v416]
+    branches: [feature/performance-v416, feature/email-queue-v417]
 permissions:
   contents: read
 jobs:

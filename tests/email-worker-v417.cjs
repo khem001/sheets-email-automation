@@ -1,0 +1,21 @@
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const src=['Code.gs','PrivateMail.gs'].map(n=>fs.readFileSync('src/'+n,'utf8')).join('\n');
+new Function('assert','Buffer',src+String.raw`
+let reads=0,validations=0,revision=1,hash='a'.repeat(64),assetReads=0,trashed=false;
+const cfg={id:'valid-file-123',hash};
+const file={isTrashed:()=>trashed,getSize:()=>10,getLastUpdated:()=>new Date(revision),getBlob:()=>{reads++;return {getDataAsString:()=> 'template'}}};
+const DriveApp={getFileById:()=>file},Utilities={base64Encode:v=>Buffer.from(v).toString('base64')};
+validateLocalMail_=()=>{validations++;return {hash}};
+const blob={getName:()=> 'guide.pdf',getContentType:()=> 'application/pdf',getBytes:()=>{assetReads++;return [1,2,3]}};
+queueWorkerContext_=true;queueMimeAssets_=new WeakMap();
+const m=readDriveMail_(cfg);assert.equal(readDriveMail_(cfg),m);assert.equal(reads,1);assert.equal(validations,1);
+const a=mimeAsset_(blob,'');assert.equal(mimeAsset_(blob,''),a);assert.equal(assetReads,1);assert.ok(a.includes('AQID'));
+assert.ok(mimeAsset_(blob,'image1').includes('Content-ID: <image1>'));assert.equal(assetReads,2);
+revision++;assert.notEqual(readDriveMail_(cfg),m);assert.equal(reads,2);
+revision++;hash='b'.repeat(64);assert.throws(()=>readDriveMail_(cfg),/integrity/);
+trashed=true;assert.throws(()=>readDriveMail_(cfg),/unavailable/);trashed=false;
+queueWorkerContext_=false;queueMailCache_=null;queueMimeAssets_=null;
+assert.notEqual(readDriveMail_({...cfg,hash}),readDriveMail_({...cfg,hash}));assert.equal(reads,5);
+mimeAsset_(blob,'');mimeAsset_(blob,'');assert.equal(assetReads,4);
+`)(assert,Buffer);
+console.log('V4.17 execution-local template, revision and MIME asset tests passed.');

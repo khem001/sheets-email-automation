@@ -11,7 +11,9 @@ const SpreadsheetApp={flush:()=>{}};
 const ScriptApp={EventType:{CLOCK:'clock'},getProjectTriggers:()=>timers.slice(),deleteTrigger:t=>{timers=timers.filter(x=>x!==t)},newTrigger:name=>({timeBased:()=>({after:ms=>({create:()=>{const id='timer'+(++seq),t={getUniqueId:()=>id,getHandlerFunction:()=>name,getEventType:()=> 'clock'};timers.push(t);return t}})})})};
 const LockService={getScriptLock:()=>({waitLock:()=>{assert.equal(held,false);held=true},releaseLock:()=>{held=false}})};
 props_=()=>p;admin_=()=>c.approvers[0];senderReady_=()=>true;tab_=()=>c;registeredTab_=()=>c;source_=()=>sh;gmailGate_=()=>gate;queueTemplateToken_=()=>template;
-const realSend=sendApprovedRow_,realFinish=finishSequence_;
+const realSend=sendApprovedRow_,realFinish=finishSequence_,realBatchContinue=queueBatchContinue_;
+// Preserve the legacy single-job scenarios; exercise real batching separately below.
+queueBatchContinue_=()=>false;
 sendApprovedRow_=(sheet,config,row,actor,s)=>{
  assert.equal(held,false);assert.ok(queueActive_());
  if(fail){rows[row][13]='SENDING';throw Error('uncertain')}
@@ -69,7 +71,20 @@ assert.deepEqual(deliveries,['first']);assert.equal(statusCode_(rows[2][13]),'FI
 cancelDuringFirst=false;rows[2][12]=true;assert.equal(handleApprovalEdit(ev(2,'TRUE')),'QUEUED');wake();
 assert.deepEqual(deliveries,['first','thread']);assert.equal(statusCode_(rows[2][13]),'SENT');assert.equal(JSON.parse(notes[2]).replyId,'reply-id');
 rows[2][12]=false;handleApprovalEdit(ev(2,'FALSE'));rows[2][12]=true;assert.equal(handleApprovalEdit(ev(2,'TRUE')),'ALREADY_PROCESSED_OR_REVIEW');assert.equal(timers.length,0);
-
+ // One trigger now drains multiple explicitly approved FIFO jobs.
+ queueBatchContinue_=realBatchContinue;
+ let batch=[];
+ sendApprovedRow_=(sheet,config,row)=>{assert.equal(held,false);assert.ok(queueActive_());batch.push(row);rows[row][13]='SENT';return 'SENT'};
+ for(const row of [2,3,4,5]){rows[row]={2:'Batch '+row,4:'batch'+row+'@example.invalid',12:true,13:''};add(row)}
+ assert.equal(timers.length,1);wake();assert.deepEqual(batch,[2,3,4,5]);assert.equal(queueJobs_().length,0);assert.equal(timers.length,0);assert.equal(queueActive_(),null);assert.equal(queueMailCache_,null);assert.equal(queueMimeAssets_,null);
+ // A gate reached between recipients stops the batch, leaving the next job durable.
+ for(const row of [2,3]){rows[row]={2:'Gate '+row,4:'gate'+row+'@example.invalid',12:true,13:''};add(row)}
+ sendApprovedRow_=(sheet,config,row)=>{batch.push(row);rows[row][13]='SENT';gate='GMAIL_LIMIT';return 'SENT'};
+ wake();assert.equal(queueJobs_().length,1);assert.equal(queueJobs_()[0].row,3);assert.equal(timers.length,0);
+ gate='';sendApprovedRow_=(sheet,config,row)=>{batch.push(row);rows[row][13]='SENT';return 'SENT'};managerWakeQueue();wake();assert.equal(queueJobs_().length,0);
+ assert.equal(queueBatchContinue_(Date.now(),QUEUE_BATCH_MAX,1),false);
+ assert.equal(queueBatchContinue_(Date.now()-QUEUE_BATCH_SOFT_MS,1,1),false);
+ assert.equal(queueBatchContinue_(Date.now(),1,1),true);
 
 `)(assert,{log:()=>{}});
 console.log('V4.14 FIFO, no idle timer, cancellation, quota pause and expired claim tests passed.');

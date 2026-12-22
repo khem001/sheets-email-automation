@@ -172,8 +172,8 @@ function sendApprovedRow_(sh,c,row,actor,expected){
  const email=before.email.trim();
  if(!validEmail_(email))return fail('INVALID_RECIPIENT');
  const gate=gmailGate_();if(gate)return fail(gate);
- let m,msg,raw;try{m=message_();msg=compose_(m);raw=gmailRaw_(msg,email,admin_());}catch(e){gmailDiagnostic_('prepare',e);return fail('INVALID_TEMPLATE')}
- try{if(duplicateDelivery_(c,row,email))return fail('DUPLICATE_DELIVERY')}catch(_){return fail('DUPLICATE_CHECK_FAILED')}
+ let m,msg,raw,t=Date.now();try{m=message_();msg=compose_(m);raw=gmailRaw_(msg,email,admin_());}catch(e){gmailDiagnostic_('prepare',e);return fail('INVALID_TEMPLATE')}finally{queueTiming_('prepare',t)}
+ t=Date.now();try{if(duplicateDelivery_(c,row,email))return fail('DUPLICATE_DELIVERY')}catch(_){return fail('DUPLICATE_CHECK_FAILED')}finally{queueTiming_('duplicate-check',t)}
 
  const latest=snapshot_(sh,c,row);
  if(!latest.checked&&sameSnapshot_({...before,checked:false},latest))return fail('QUEUE_CANCELLED');
@@ -213,6 +213,11 @@ function mimeMulti_(type,parts){
  return 'Content-Type: multipart/'+type+'; boundary="'+boundary+'"\r\n\r\n'+parts.map(p=>'--'+boundary+'\r\n'+p+'\r\n').join('')+'--'+boundary+'--';
 }
 function mimeAsset_(blob,cid){
+ const key=cid||'';
+ if(queueWorkerContext_&&queueMimeAssets_){
+  const cached=queueMimeAssets_.get(blob);
+  if(cached?.has(key))return cached.get(key);
+ }
  const type=blob.getContentType(),name=blob.getName();
  if(!/^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/i.test(type)||!name||/[\r\n]/.test(name))throw Error('Invalid attachment metadata.');
  if(cid&&!/^[A-Za-z0-9_.@-]{1,100}$/.test(cid))throw Error('Invalid content ID.');
@@ -222,7 +227,13 @@ function mimeAsset_(blob,cid){
  const chunks=encoded.match(/%[0-9A-Fa-f]{2}|[^%]/g)||[],parts=[];
  let segment='';for(const ch of chunks){if(segment.length+ch.length>48){parts.push(segment);segment=''}segment+=ch}if(segment)parts.push(segment);
  const param=key=>parts.map((v,i)=>key+'*'+i+'*='+(i===0?"UTF-8''":'')+v).join(';\r\n ');
- return 'Content-Type: '+type+';\r\n name="'+fallback+'";\r\n '+param('name')+'\r\nContent-Disposition: '+(cid?'inline':'attachment')+';\r\n filename="'+fallback+'";\r\n '+param('filename')+'\r\n'+(cid?'Content-ID: <'+cid+'>\r\n':'')+'Content-Transfer-Encoding: base64\r\n\r\n'+mimeB64_(blob.getBytes());
+ const encodedAsset='Content-Type: '+type+';\r\n name="'+fallback+'";\r\n '+param('name')+'\r\nContent-Disposition: '+(cid?'inline':'attachment')+';\r\n filename="'+fallback+'";\r\n '+param('filename')+'\r\n'+(cid?'Content-ID: <'+cid+'>\r\n':'')+'Content-Transfer-Encoding: base64\r\n\r\n'+mimeB64_(blob.getBytes());
+ if(queueWorkerContext_&&queueMimeAssets_){
+  let cached=queueMimeAssets_.get(blob);
+  if(!cached){cached=new Map();queueMimeAssets_.set(blob,cached)}
+  cached.set(key,encodedAsset);
+ }
+ return encodedAsset;
 }
 function safeRfcId_(value){return typeof value==='string'&&/^<[^<>\s@]+@[^<>\s@]+>$/.test(value)&&value.length<500}
 function gmailRaw_(msg,email,sender,parentId){
@@ -300,13 +311,13 @@ function gmailUsage_(now=Date.now()){
 const GMAIL_RAW_JSON_LIMIT=4*1024*1024;
 function gmailSendTransport_(raw,threadId){
  const resource=threadId?{threadId}:{};
- let sent;
+ let sent;const started=Date.now();
  try{
   if(raw.length>GMAIL_RAW_JSON_LIMIT){
    const blob=Utilities.newBlob(Utilities.base64DecodeWebSafe(raw),'message/rfc822','message.eml');
    sent=Gmail.Users.Messages.send(resource,'me',blob);
   }else sent=Gmail.Users.Messages.send({...resource,raw},'me');
- }catch(e){recordGmailFailure_(e);throw e}
+ }catch(e){recordGmailFailure_(e);throw e}finally{queueTiming_(threadId?'gmail-reply':'gmail-first',started)}
  if(sent?.id)recordGmailAccepted_();
  return sent;
 }
@@ -377,6 +388,15 @@ function finishSequence_(sh,c,row,m,r){
 const QUEUE_PREFIX='SBR_Q414:',QUEUE_ACTIVE='SBR_Q414_ACTIVE',QUEUE_TIMER='SBR_Q414_TIMER',QUEUE_WAKE='runEmailQueue';
 const QUEUE_MAX=100,QUEUE_LEASE_MS=7*60000,QUEUE_JOB_MAX=2400;
 let queueWorkerContext_=false;
+// Execution-local only: never persist recipient content or assets in shared cache.
+let queueMimeAssets_=null,queueMailCache_=null;
+const QUEUE_BATCH_MAX=8,QUEUE_BATCH_SOFT_MS=180000;
+function queueBatchContinue_(started,completed,lastMs){
+ return completed<QUEUE_BATCH_MAX&&Date.now()-started+Math.max(30000,lastMs*2)<QUEUE_BATCH_SOFT_MS;
+}
+function queueTiming_(stage,started){
+ if(queueWorkerContext_)console.log(JSON.stringify({event:'EMAIL_TIMING',stage,ms:Date.now()-started}));
+}
 function queueKey_(c,row){return QUEUE_PREFIX+c.id+':'+c.gid+':'+row}
 function queueActive_(){
  const raw=props_().getProperty(QUEUE_ACTIVE);if(!raw)return null;
@@ -524,25 +544,37 @@ function queueClaim_(event){
  // Schedule recovery before claiming. If trigger creation fails, leave pending and do not send.
  queueSchedule_(QUEUE_LEASE_MS+1000);props_().setProperty(QUEUE_ACTIVE,JSON.stringify(lease));return j;
 }
-function queueFinish_(j){
+function queueFinish_(j,continueNow=false){
  const active=queueActive_();if(!active||active.key!==j.key||active.token!==j.token)throw Error('Queue lease changed; review delivery.');
  props_().deleteProperty(j.key);props_().deleteProperty(QUEUE_ACTIVE);
- queueClearTimers_();
- if(queueJobs_().length&&!gmailGate_())queueSchedule_();
+ if(queueJobs_().length&&!gmailGate_()){
+  // Claim the next job under the same lock, with its own durable lease and watchdog.
+  if(continueNow)return queueClaim_();
+  queueClearTimers_();queueSchedule_();return null;
+ }
+ queueClearTimers_();return null;
 }
 function runEmailQueue(e){
- admin_();
- const j=queueLock_(()=>queueClaim_(e));if(!j)return;
- queueWorkerContext_=true;
+ const started=Date.now();admin_();
+ let j=queueLock_(()=>queueClaim_(e));if(!j)return;
+ let completed=0;
+ queueWorkerContext_=true;queueMimeAssets_=new WeakMap();queueMailCache_=null;
  try{
-  const outcome=queueProcess_(j);
-  console.log(JSON.stringify({event:'QUEUE_RESULT',token:j.token,sheetId:j.gid,row:j.row,outcome}));
- }catch(error){
-  console.log(JSON.stringify({event:'QUEUE_REVIEW',token:j.token,sheetId:j.gid,row:j.row,reason:gmailDiagnostic_('queue',error)}));
-  // If recovery itself fails, leave the lease and watchdog intact; never replay the job.
-  try{queueReview_(j)}catch(e){queueWorkerContext_=false;throw e}
- }finally{queueWorkerContext_=false}
- queueLock_(()=>queueFinish_(j));
+  while(j){
+   const jobStart=Date.now();let ok=false;
+   console.log(JSON.stringify({event:'EMAIL_TIMING',stage:'queue-wait',ms:Math.max(0,jobStart-j.at)}));
+   try{
+    const outcome=queueProcess_(j);ok=true;
+    console.log(JSON.stringify({event:'QUEUE_RESULT',token:j.token,sheetId:j.gid,row:j.row,outcome}));
+   }catch(error){
+    console.log(JSON.stringify({event:'QUEUE_REVIEW',token:j.token,sheetId:j.gid,row:j.row,reason:gmailDiagnostic_('queue',error)}));
+    // Recovery failure leaves the lease and watchdog intact; never replay a claimed job.
+    queueReview_(j);
+   }
+   const lastMs=Date.now()-jobStart;queueTiming_('job-total',jobStart);completed++;
+   j=queueLock_(()=>queueFinish_(j,ok&&queueBatchContinue_(started,completed,lastMs)));
+  }
+ }finally{queueWorkerContext_=false;queueMimeAssets_=null;queueMailCache_=null}
 }
 function managerWakeQueue(){
  admin_();return queueLock_(()=>{
