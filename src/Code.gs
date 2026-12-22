@@ -431,11 +431,22 @@ function queueJobs_(){
 function queueJob_(key){const raw=props_().getProperty(key);return raw?JSON.parse(raw):null}
 function queueTimers_(){return ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()===QUEUE_WAKE&&t.getEventType()===ScriptApp.EventType.CLOCK)}
 function queueClearTimers_(timers=queueTimers_()){for(const t of timers)ScriptApp.deleteTrigger(t);props_().deleteProperty(QUEUE_TIMER)}
+function queueReplaceTimer_(delay,timers=queueTimers_()){
+ // Arm the replacement before retiring the existing timer. A quota or creation failure
+ // must leave an unconsumed fallback available. Stale timer UIDs cannot claim a job.
+ const p=props_(),timer=ScriptApp.newTrigger(QUEUE_WAKE).timeBased().after(Math.max(1000,delay)).create();
+ try{p.setProperty(QUEUE_TIMER,timer.getUniqueId())}catch(error){
+  try{ScriptApp.deleteTrigger(timer)}catch(_){}
+  throw error;
+ }
+ for(const old of timers)if(old.getUniqueId()!==timer.getUniqueId()){
+  try{ScriptApp.deleteTrigger(old)}catch(_){console.log(JSON.stringify({event:'EMAIL_STALE_TIMER_CLEANUP_DEFERRED'}))}
+ }
+}
 function queueSchedule_(delay=1000){
- const timers=queueTimers_(),p=props_(),expected=p.getProperty(QUEUE_TIMER);
+ const timers=queueTimers_(),expected=props_().getProperty(QUEUE_TIMER);
  if(expected&&timers.some(t=>t.getUniqueId()===expected))return;
- queueClearTimers_(timers);const timer=ScriptApp.newTrigger(QUEUE_WAKE).timeBased().after(Math.max(1000,delay)).create();
- p.setProperty(QUEUE_TIMER,timer.getUniqueId());
+ queueReplaceTimer_(delay,timers);
 }
 function queueTemplateToken_(){
  const cfg=privateMailConfig_();if(cfg)return 'private:'+cfg.hash;
@@ -561,13 +572,13 @@ function queueClaim_(event,immediate=false){
  const active=queueActive_();
  // A concurrent fast-start must not consume or replace another worker's watchdog.
  if(immediate&&active&&active.until>Date.now())return null;
- queueClearTimers_();
- if(active&&active.until>Date.now()){queueSchedule_(active.until-Date.now()+1000);return null}
+ if(active&&active.until>Date.now()){queueReplaceTimer_(active.until-Date.now()+1000);return null}
  if(active)queueRecoverExpired_(active);
- const jobs=queueJobs_();if(!jobs.length||gmailGate_())return null;
+ const jobs=queueJobs_();if(!jobs.length||gmailGate_()){queueClearTimers_();return null}
  const j=jobs[0],lease={key:j.key,token:j.token,until:Date.now()+QUEUE_LEASE_MS};
- // Schedule recovery before claiming. If trigger creation fails, leave pending and do not send.
- queueSchedule_(QUEUE_LEASE_MS+1000);props_().setProperty(QUEUE_ACTIVE,JSON.stringify(lease));return j;
+ // Replace the wake timer with a recovery watchdog before claiming.
+ // On immediate-start failure the still-pending wake timer is preserved.
+ queueReplaceTimer_(QUEUE_LEASE_MS+1000);props_().setProperty(QUEUE_ACTIVE,JSON.stringify(lease));return j;
 }
 function queueFinish_(j,continueNow=false){
  const active=queueActive_();if(!active||active.key!==j.key||active.token!==j.token)throw Error('Queue lease changed; review delivery.');
@@ -581,8 +592,7 @@ function queueFinish_(j,continueNow=false){
   return next;
  }
  p.deleteProperty(j.key);p.deleteProperty(QUEUE_ACTIVE);
- queueClearTimers_();
- if(ready)queueSchedule_();
+ if(ready)queueReplaceTimer_(1000);else queueClearTimers_();
  return null;
 }
 function runEmailQueue(e){return drainEmailQueue_(e,false)}

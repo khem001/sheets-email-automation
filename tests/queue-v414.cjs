@@ -2,13 +2,13 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
 const src=['Code.gs','ManagerBackend.gs','PrivateMail.gs'].map(n=>fs.readFileSync('src/'+n,'utf8')).join('\n');
 new Function('assert','console',src+String.raw`
 const store={},p={getProperty:k=>store[k]??null,getProperties:()=>({...store}),setProperty:(k,v)=>{store[k]=v},deleteProperty:k=>delete store[k]};
-let seq=0,timers=[],sent=[],held=false,fail=false,gate='',template='T',mutate=false,notes={};
+let seq=0,timers=[],sent=[],held=false,fail=false,gate='',template='T',mutate=false,notes={},failTimer=false;
 const c={id:'book',gid:7,mode:'ON',uid:'edit',approvers:['owner@example.invalid'],nameCol:2,emailCol:4,sendCol:12,statusCol:13};
 const rows={2:{2:'A',4:'a@example.invalid',12:true,13:''},3:{2:'B',4:'b@example.invalid',12:true,13:''},4:{2:'C',4:'c@example.invalid',12:true,13:''},5:{2:'D',4:'d@example.invalid',12:true,13:''}};
 const sh={getSheetId:()=>7,getLastRow:()=>5,getRange:(row,col)=>({getDisplayValue:()=>String(rows[row][col]??''),getValue:()=>rows[row][col],isChecked:()=>rows[row][col]===true,getNote:()=>notes[row]||'',setNote:v=>{notes[row]=v},setValue:v=>{rows[row][col]=v}})};
 const Utilities={getUuid:()=>String(++seq).padStart(6,'0'),formatDate:()=> '2026-12-16 12:00:00',newBlob:s=>({getBytes:()=>({length:s.length})})};
 const SpreadsheetApp={flush:()=>{}};
-const ScriptApp={EventType:{CLOCK:'clock'},getProjectTriggers:()=>timers.slice(),deleteTrigger:t=>{timers=timers.filter(x=>x!==t)},newTrigger:name=>({timeBased:()=>({after:ms=>({create:()=>{const id='timer'+(++seq),t={getUniqueId:()=>id,getHandlerFunction:()=>name,getEventType:()=> 'clock'};timers.push(t);return t}})})})};
+const ScriptApp={EventType:{CLOCK:'clock'},getProjectTriggers:()=>timers.slice(),deleteTrigger:t=>{timers=timers.filter(x=>x!==t)},newTrigger:name=>({timeBased:()=>({after:ms=>({create:()=>{if(failTimer)throw Error('trigger quota');const id='timer'+(++seq),t={getUniqueId:()=>id,getHandlerFunction:()=>name,getEventType:()=> 'clock'};timers.push(t);return t}})})})};
 const LockService={getScriptLock:()=>({waitLock:()=>{assert.equal(held,false);held=true},releaseLock:()=>{held=false}})};
 props_=()=>p;admin_=()=>c.approvers[0];senderReady_=()=>true;tab_=()=>c;registeredTab_=()=>c;source_=()=>sh;gmailGate_=()=>gate;queueTemplateToken_=()=>template;
 const realSend=sendApprovedRow_,realFinish=finishSequence_,realBatchContinue=queueBatchContinue_,realKick=kickEmailQueue_;
@@ -104,6 +104,22 @@ rows[2][12]=false;handleApprovalEdit(ev(2,'FALSE'));rows[2][12]=true;assert.equa
  // A pending approved job can be kicked by the web without approving any new recipient.
  rows[4]={2:'Web',4:'web@example.invalid',12:true,13:''};add(4);
  assert.equal(managerStartApprovedQueue().processed,1);assert.equal(fastSent,3);assert.equal(queueJobs_().length,0);
+ // A failed watchdog replacement must not delete the already-armed fallback.
+ rows[5]={2:'Fallback',4:'fallback@example.invalid',12:true,13:''};add(5);
+ const fallback=timers[0].getUniqueId();failTimer=true;
+ assert.equal(managerStartApprovedQueue().deferred,true);
+ assert.equal(queueActive_(),null);assert.equal(queueJobs_().length,1);
+ assert.equal(timers.length,1);assert.equal(timers[0].getUniqueId(),fallback);
+ assert.equal(props_().getProperty(QUEUE_TIMER),fallback);assert.equal(fastSent,3);
+ failTimer=false;wake();assert.equal(fastSent,4);assert.equal(queueJobs_().length,0);assert.equal(timers.length,0);
+ // A failed next-batch wake preserves the current watchdog and the next durable job.
+ rows[2]={2:'Batch A',4:'a@example.invalid',12:true,13:''};add(2);
+ rows[3]={2:'Batch B',4:'b@example.invalid',12:true,13:''};add(3);
+ const claimedAgain=queueLock_(()=>queueClaim_(null,true)),oldWatchdog=timers[0].getUniqueId();
+ queueProcess_(claimedAgain);failTimer=true;
+ assert.throws(()=>queueLock_(()=>queueFinish_(claimedAgain,false)),/trigger quota/);
+ assert.equal(queueActive_(),null);assert.equal(queueJobs_().length,1);assert.equal(timers[0].getUniqueId(),oldWatchdog);
+ failTimer=false;wake();assert.equal(queueJobs_().length,0);assert.equal(timers.length,0);
 
 `)(assert,{log:()=>{}});
 console.log('V4.14 FIFO, no idle timer, cancellation, quota pause and expired claim tests passed.');
