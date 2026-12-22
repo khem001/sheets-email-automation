@@ -92,9 +92,10 @@ function queryOptions_(input){
 // V4.16: ephemeral, owner-scoped DISPLAY cache only. Never used by delivery authorization.
 const PERF_TTL=45,PERF_PART=80000,PERF_MAX_PARTS=20;
 function perfCache_(){try{return CacheService.getUserCache()}catch(_){return null}}
-function perfEpoch_(cache,force){
+function perfEpoch_(cache,force,view='recipients'){
  if(!cache)return null;
- try{let e=cache.get('sbr416:epoch');if(force||!e){e=Utilities.getUuid();cache.put('sbr416:epoch',e,600)}return e}catch(_){return null}
+ const key='sbr418:epoch:'+view;
+ try{let e=cache.get(key);if(force||!e){e=Utilities.getUuid();cache.put(key,e,600)}return e}catch(_){return null}
 }
 function perfKey_(epoch,view,selected,registered,audits){
  if(!epoch)return null;
@@ -181,14 +182,14 @@ function perfEditor_(options){
  return {...managerEditorState_(),displayRevision:revision,displayCheckedAt:now};
 }
 function managerState(view,offset,filters,options){
- admin_();const cache=perfCache_(),epoch=perfEpoch_(cache,options?.force===true),registered=registeredTabs_(),tabs=registered.filter(c=>!c.detached),publicTabs=tabs.map(publicTab_);
- if(view==='editor')return perfEditor_(options);
- if(view==='settings'||view==='sheets')return {connected:!!tabs.length,tabs:publicTabs,detached:registered.filter(c=>c.detached).map(publicTab_),connection:publicTabs[0]||null,mode:'OFF',...(view==='settings'?{readiness:readiness_()}: {})};
+ admin_();if(view==='editor')return perfEditor_(options);
+ const registered=registeredTabs_(),tabs=registered.filter(c=>!c.detached),publicTabs=tabs.map(publicTab_);
+ if(view==='settings'||view==='sheets')return {connected:!!tabs.length,tabs:publicTabs,detached:registered.filter(c=>c.detached).map(publicTab_),connection:publicTabs[0]||null,mode:'OFF',...(view==='settings'?{readiness:readiness_(tabs)}: {})};
  if(!tabs.length)return {connected:false,tabs:[],...(view==='dashboard'?{usage:gmailUsage_()}: {})};
  if(!['dashboard','recipients'].includes(view))throw Error('Unknown view.');
  const target=String(filters?.tab??'all'),selected=target==='all'?tabs:[selectTab_(tabs,target)].filter(Boolean);
  if(!selected.length)throw Error('Tab selection changed. Choose a configured tab.');
- const audits=retryAudits_(),key=perfKey_(epoch,view,selected,registered,audits),cached=options?.force===true?null:perfRead_(cache,key);
+ const cache=perfCache_(),epoch=perfEpoch_(cache,options?.force===true,view),audits=retryAudits_(),key=perfKey_(epoch,view,selected,registered,audits),cached=options?.force===true?null:perfRead_(cache,key);
  let selectedRows,packages,warnings,summary;
  const f=queryOptions_(filters),deadline=readDeadline_();
  if(cached){selectedRows=cached.selectedRows;packages=new Set(cached.packages);warnings=cached.warnings;summary=cached.summary;}else{
@@ -215,7 +216,7 @@ function managerState(view,offset,filters,options){
     checkReadTime_(deadline);const n=Math.min(2000,count-start),read=col=>sh.getRange(start+2,col,n,1).getDisplayValues().flat();
     const emails=read(c.emailCol),keys=emails.map(emailKey_);
     if(!keys.some(k=>wanted.has(k)))continue;
-    const statuses=read(c.statusCol),legacy=c.legacySentCol?read(c.legacySentCol):[];
+    const evidence=perfDisplayColumns_(sh,start+2,n,[c.statusCol,c.legacySentCol]),statuses=evidence.get(c.statusCol),legacy=evidence.get(c.legacySentCol)||[];
     for(let i=0;i<n;i++)if(wanted.has(keys[i]))track(keys[i],!!legacy[i]||!retryable_(statuses[i]));
    }
   }
@@ -347,11 +348,11 @@ function triggerReady_(c){
  const ts=workbookTriggers_(c.id);
  return ts.length===1&&ts[0].getUniqueId()===c.uid;
 }
-function readiness_(){
+function readiness_(configuredTabs=tabs_()){
  const account=admin_(),expected=props_().getProperty('SBR_SENDER_EMAIL')||'';
  let templateReady=false;try{const m=message_();compose_(m);templateReady=true}catch(_){}
  const managed=managedTriggers_(),books=new Map();
- const tabs=tabs_().map(c=>{
+ const tabs=configuredTabs.map(c=>{
   let sourceReady=false,triggerReady=false;
   try{if(!books.has(c.id))books.set(c.id,SpreadsheetApp.openById(c.id));source_(c,books.get(c.id));sourceReady=true}catch(_){}
   try{const ts=managed.filter(t=>t.getTriggerSourceId()===c.id);triggerReady=ts.length===1&&ts[0].getUniqueId()===c.uid}catch(_){}

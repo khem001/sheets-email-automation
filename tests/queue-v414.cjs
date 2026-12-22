@@ -73,10 +73,10 @@ assert.deepEqual(deliveries,['first','thread']);assert.equal(statusCode_(rows[2]
 rows[2][12]=false;handleApprovalEdit(ev(2,'FALSE'));rows[2][12]=true;assert.equal(handleApprovalEdit(ev(2,'TRUE')),'ALREADY_PROCESSED_OR_REVIEW');assert.equal(timers.length,0);
  // One trigger now drains multiple explicitly approved FIFO jobs.
  queueBatchContinue_=realBatchContinue;
- let batch=[];
- sendApprovedRow_=(sheet,config,row)=>{assert.equal(held,false);assert.ok(queueActive_());batch.push(row);rows[row][13]='SENT';return 'SENT'};
+ let batch=[],batchWatchdogs=[],batchDeadlines=[];
+ sendApprovedRow_=(sheet,config,row)=>{assert.equal(held,false);assert.ok(queueActive_());batch.push(row);batchWatchdogs.push(timers[0].getUniqueId());batchDeadlines.push(queueActive_().until);rows[row][13]='SENT';return 'SENT'};
  for(const row of [2,3,4,5]){rows[row]={2:'Batch '+row,4:'batch'+row+'@example.invalid',12:true,13:''};add(row)}
- assert.equal(timers.length,1);wake();assert.deepEqual(batch,[2,3,4,5]);assert.equal(queueJobs_().length,0);assert.equal(timers.length,0);assert.equal(queueActive_(),null);assert.equal(queueMailCache_,null);assert.equal(queueMimeAssets_,null);
+ assert.equal(timers.length,1);wake();assert.deepEqual(batch,[2,3,4,5]);assert.equal(new Set(batchWatchdogs).size,1);assert.equal(new Set(batchDeadlines).size,1);assert.equal(queueJobs_().length,0);assert.equal(timers.length,0);assert.equal(queueActive_(),null);assert.equal(queueMailCache_,null);assert.equal(queueMimeAssets_,null);
  // A gate reached between recipients stops the batch, leaving the next job durable.
  for(const row of [2,3]){rows[row]={2:'Gate '+row,4:'gate'+row+'@example.invalid',12:true,13:''};add(row)}
  sendApprovedRow_=(sheet,config,row)=>{batch.push(row);rows[row][13]='SENT';gate='GMAIL_LIMIT';return 'SENT'};

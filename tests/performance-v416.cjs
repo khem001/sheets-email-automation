@@ -18,7 +18,7 @@ let reads=0;const sh={getRange:(row,col,n,w)=>({getDisplayValues:()=>{reads++;re
 const grouped=perfDisplayColumns_(sh,2,2,[1,3,4,0]);assert.equal(reads,1);assert.deepEqual(grouped.get(3),['2:3','3:3']);
 reads=0;perfDisplayColumns_(sh,2,2,[1,99]);assert.equal(reads,2);
 `)(assert,zlib);
-assert.ok(html.includes('function refreshAfterWrite(){for(const v of'));
+assert.ok(html.includes("function refreshAfterWrite(scope='settings',localRow=false)"));
 assert.ok(src.includes('if(view===\'editor\')return perfEditor_(options);'));
 assert.ok(!html.includes('function show(k){if(working)return;'));
 assert.ok(!html.includes('await load()'));

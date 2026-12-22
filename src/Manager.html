@@ -29,6 +29,14 @@ function clearStatus(){statusEpoch++;statusResult=null;renderStatus()}
 $('toastClose').onclick=clearStatus;
 function call(name,...args){const id=++rpcSerial;pendingRpc.set(id,rpcLabel(name,args));renderStatus();return new Promise((resolve,reject)=>{try{google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[name](...args)}catch(e){reject(e)}}).finally(()=>{pendingRpc.delete(id);renderStatus()})}
 function quietCall(name,...args){return new Promise((resolve,reject)=>{try{google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[name](...args)}catch(e){reject(e)}})}
+// Only idempotent state reads share an in-flight request, never writes.
+const stateRequests=new Map(),viewRevision=new Map();
+function readViewState(quiet,view,offset,f,options){
+ const key=JSON.stringify([view,viewRevision.get(view)||0,offset,f,options]);
+ if(stateRequests.has(key))return stateRequests.get(key);
+ const request=(quiet?quietCall:call)('managerState',view,offset,f,options).finally(()=>stateRequests.delete(key));
+ stateRequests.set(key,request);return request;
+}
 function toast(s){if(statusResult?.kind==='error')return;statusEpoch++;statusResult={kind:'success',text:String(s)};renderStatus()}
 function sendOutcome(code){const label=statusLabels[code]||code;if(code==='SENT'||code==='QUEUED'||code==='QUEUE_CANCEL_REQUESTED'){toast(label);return}err(label)}
 function ask(title,s){const d=$('confirm');$('confirmTitle').textContent=title;$('confirmText').textContent=s;return new Promise(resolve=>{d.returnValue='no';d.addEventListener('close',()=>resolve(d.returnValue==='yes'),{once:true});$('yes').onclick=()=>d.close('yes');$('no').onclick=()=>d.close('no');d.showModal()})}
@@ -44,7 +52,7 @@ function show(k){clearTimeout(searchTimer);active=k;document.querySelectorAll('.
 function showSetting(k,reload=true){setting=k;document.querySelectorAll('.settingpage').forEach(p=>p.hidden=p.id!==k);document.querySelectorAll('#settingNav button').forEach(b=>b.classList.toggle('active',b.dataset.setting===k));if(reload&&(k==='sheets'||!readiness||dirtyViews.has('settings')))load()}
 function filters(){return {tab:$('filterTab').value||'all',q:$('search').value,customer:$('filterEligible').value,status:$('filterStatus').value,size:Number($('pageSize').value)}}
 async function load(force=false,quiet=false){const seq=++token,view=active,panel=$(view),f=view==='recipients'?filters():null;force=force||dirtyViews.has(view);if(!working&&!quiet)clearStatus();panel.setAttribute('aria-busy','true');if(view==='recipients'){const same=current&&current.filterKey===JSON.stringify(f)&&current.offset===page*Number($('pageSize').value);if(!same)$('rows').querySelectorAll('input,button').forEach(el=>el.disabled=true);$('prev').disabled=$('next').disabled=true}
- try{const data=await (quiet?quietCall:call)('managerState',view,page*Number($('pageSize').value),f,{force,...(view==='editor'?{editorRevision:mail?.displayRevision||null,editorCheckedAt:mail?.displayCheckedAt||null}:{})});if(seq!==token||view!==active)return;
+ try{const data=await readViewState(quiet,view,page*Number($('pageSize').value),f,{force,...(view==='editor'?{editorRevision:mail?.displayRevision||null,editorCheckedAt:mail?.displayCheckedAt||null}:{})});if(seq!==token||view!==active)return;
  dirtyViews.delete(view);if(data.notModified)return;
  if(view==='dashboard'){syncTabs(data.tabs);dash=data;dashboard(data)}
  if(view==='recipients'){if(JSON.stringify(f)!==JSON.stringify(filters())){load();return}syncTabs(data.tabs);current=data;recipients(data)}
@@ -53,7 +61,13 @@ async function load(force=false,quiet=false){const seq=++token,view=active,panel
  }catch(e){if(seq===token){if(quiet){dirtyViews.add(view);err('โหลดข้อมูลล่าสุดไม่สำเร็จ · '+(e?.message||String(e)));return}if(view==='dashboard'){dash=null;dashboard(null)}if(view==='editor'){mail=null;$('mailSubject').textContent='โหลดแม่แบบไม่สำเร็จ';$('mailBody').textContent='';$('mailHtml').hidden=true;$('edit').disabled=true;$('addAttachments').disabled=true;$('attachmentRows').replaceChildren();}if(view==='recipients'){current=null;$('rows').innerHTML='<tr><td colspan="6" class="empty">โหลดข้อมูลไม่สำเร็จ</td></tr>';$('recipientCount').textContent='—';$('pageInfo').textContent='—'}err(e)}}finally{if(seq===token||view!==active)panel.removeAttribute('aria-busy')}
 }
 // Save confirmation is independent of the subsequent display refresh. Never retry writes.
-function refreshAfterWrite(){for(const v of ['dashboard','recipients','editor','settings'])dirtyViews.add(v);load(true,true)}
+function refreshAfterWrite(scope='settings',localRow=false){
+ const views=scope==='template'?['editor','settings']:scope==='all'?['dashboard','recipients','editor','settings']:['dashboard','recipients','settings'];
+ for(const v of views){dirtyViews.add(v);viewRevision.set(v,(viewRevision.get(v)||0)+1)}
+ // A successful approval already returns the authoritative row; defer a full list read until navigation/refresh.
+ if(views.includes(active)&&!(localRow&&active==='recipients'))load(true,true);
+ else if(localRow&&active==='recipients'){token++;$(active).removeAttribute('aria-busy');$('prev').disabled=page===0;$('next').disabled=!current||((current.offset||0)+(current.size||0)>=(current.total||0))}
+}
 function dashboard(data){const known=!!data&&data.connected,s=known?data.summary:null,total=s?.total||0,pct=total?Math.round(s.sent/total*100):0;$('metrics').replaceChildren();
  for(const [k,label,n,sub] of [['all','รายชื่อทั้งหมด',s?.total,'ทุกแท็บ'],['sent','ส่งแล้ว',s?.sent,total?pct+'% ของรายชื่อ':'—'],['pending','ยังไม่ส่ง',s?.pending,'ไม่ใช่จำนวนที่จำเป็นต้องส่ง'],['review','ต้องตรวจสอบ',s?.review,'ผลการส่ง / ข้อมูลไม่พร้อม']]){const b=document.createElement('button');b.className='metric';b.innerHTML='<span class="label">'+label+' <i class="dot" style="background:'+(colors[k]||'#9390a4')+'"></i></span><strong>'+(n==null?'—':n.toLocaleString())+'</strong><small>'+sub+'</small>';b.disabled=!known;b.onclick=()=>{$('filterStatus').value=k;$('filterTab').value='all';$('filterEligible').value='';$('search').value='';page=0;show('recipients')};$('metrics').append(b)}
  $('rate').textContent=total?pct+'%':'—';const p=total?s.sent/total*100:0,q=total?(s.sent+s.pending)/total*100:0;$('donut').style.background=total?'conic-gradient('+colors.sent+' 0 '+p+'%,'+colors.pending+' '+p+'% '+q+'%,'+colors.review+' '+q+'% 100%)':'#eeeaf4';
@@ -86,12 +100,12 @@ function recipients(data){const selected=$('filterEligible').value,items=data.it
     if(current!==data||data.filterKey!==JSON.stringify(filters()))return;
     if(!await ask('ล้างสถานะเพื่อส่งใหม่',row.email+'\nตรวจสอบ Gmail แล้วและยอมรับว่าการส่งใหม่อาจทำให้ได้รับอีเมลซ้ำ ต้องการเก็บประวัติเดิมและปลดล็อกเฉพาะรายการนี้หรือไม่?'))return;
     if(active!=='recipients'||data.filterKey!==JSON.stringify(filters()))throw Error('Row changed. Refresh.');
-    await call('managerResetDelivery',{snapshot:row,confirmed:true});refreshAfterWrite();toast('ล้างสถานะแล้ว · ยังไม่ได้ส่งอีเมล');
+    await call('managerResetDelivery',{snapshot:row,confirmed:true});refreshAfterWrite('delivery');toast('ล้างสถานะแล้ว · ยังไม่ได้ส่งอีเมล');
    });st.append(reset);
   }
- if(!row.queueState&&status.code==='FIRST_SENT'&&row.mode==='ON'&&row.eligible!==false){const resume=document.createElement('button');resume.className='secondary';resume.textContent='ส่งฉบับที่ 2 ต่อ';resume.onclick=()=>action(async()=>{if(!await ask('ยืนยันส่งฉบับที่ 2 เท่านั้น',row.email))return;try{const result=await call('managerResumeFollowup',row);sendOutcome(result.outcome)}finally{refreshAfterWrite()}});send.append(resume)}
- if(row.queueState!=='active'&&(row.queueState==='pending'||pendingCheckbox(row,status.code))){const reset=document.createElement('button');reset.className='secondary';reset.textContent=row.queueState==='pending'||status.code==='QUEUED'?'ยกเลิกคิว':'ล้างติ๊กค้าง';reset.onclick=()=>action(async()=>{if(await ask(reset.textContent,'ยกเลิกคำขอที่ยังไม่เริ่มส่ง ไม่ลบประวัติ หากเริ่มส่งไปแล้วระบบจะไม่อนุญาตให้ล้าง')){await call('managerResetPendingCheckbox',row);refreshAfterWrite()}});send.append(reset)}
- box.onchange=()=>{box.checked=!!row.checked;action(async()=>{if(current!==data||active!=='recipients'||data.filterKey!==JSON.stringify(filters()))return;if(!await ask(status.code==='RETRY_READY'?'ยืนยันส่งใหม่':'ยืนยันการส่งอีเมลจริง',row.name+'\n'+row.email))return;if(active!=='recipients'||data.filterKey!==JSON.stringify(filters()))throw Error('Row changed. Refresh.');box.disabled=true;try{const result=await call('managerApprove',row);if(current===data&&active==='recipients'&&result.row){Object.assign(row,result.row);if(result.outcome==='QUEUED'){row.queueState='pending';row.queueKind='first';row.locked=true}recipients(data)}sendOutcome(result.outcome)}finally{refreshAfterWrite()}})};$('rows').append(tr)
+ if(!row.queueState&&status.code==='FIRST_SENT'&&row.mode==='ON'&&row.eligible!==false){const resume=document.createElement('button');resume.className='secondary';resume.textContent='ส่งฉบับที่ 2 ต่อ';resume.onclick=()=>action(async()=>{if(!await ask('ยืนยันส่งฉบับที่ 2 เท่านั้น',row.email))return;try{const result=await call('managerResumeFollowup',row);sendOutcome(result.outcome)}finally{refreshAfterWrite('delivery')}});send.append(resume)}
+ if(row.queueState!=='active'&&(row.queueState==='pending'||pendingCheckbox(row,status.code))){const reset=document.createElement('button');reset.className='secondary';reset.textContent=row.queueState==='pending'||status.code==='QUEUED'?'ยกเลิกคิว':'ล้างติ๊กค้าง';reset.onclick=()=>action(async()=>{if(await ask(reset.textContent,'ยกเลิกคำขอที่ยังไม่เริ่มส่ง ไม่ลบประวัติ หากเริ่มส่งไปแล้วระบบจะไม่อนุญาตให้ล้าง')){await call('managerResetPendingCheckbox',row);refreshAfterWrite('delivery')}});send.append(reset)}
+ box.onchange=()=>{box.checked=!!row.checked;action(async()=>{if(current!==data||active!=='recipients'||data.filterKey!==JSON.stringify(filters()))return;if(!await ask(status.code==='RETRY_READY'?'ยืนยันส่งใหม่':'ยืนยันการส่งอีเมลจริง',row.name+'\n'+row.email))return;if(active!=='recipients'||data.filterKey!==JSON.stringify(filters()))throw Error('Row changed. Refresh.');box.disabled=true;let localRow=false;try{const result=await call('managerApprove',row);if(current===data&&active==='recipients'&&result.row){Object.assign(row,result.row);if(result.outcome==='QUEUED'){row.queueState='pending';row.queueKind='first';row.locked=true}recipients(data);localRow=result.outcome==='QUEUED'&&filters().status==='all'}sendOutcome(result.outcome)}finally{refreshAfterWrite('delivery',localRow)}})};$('rows').append(tr)
  }
  if(!items.length)$('rows').innerHTML='<tr><td colspan="6" class="empty">ไม่พบรายชื่อ</td></tr>';
  const total=data.total||0,off=data.offset||0,size=data.size||Number($('pageSize').value);$('pageInfo').textContent=total?(off+1)+'–'+Math.min(off+size,total)+' / '+total:'0 รายการ';$('prev').disabled=off===0;$('next').disabled=off+size>=total
@@ -103,7 +117,7 @@ $('clear').onclick=()=>{$('search').value='';$('filterTab').value='all';$('filte
 function editor(data){const m=data.message||{};const f=data.followup;$('followupPreview').hidden=!f;$('followupSubject').textContent=f?'Re: '+(m.subject||''):'';$('followupFrame').srcdoc=f?"<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'\">"+f.htmlBody:'';$('mailSubject').textContent=m.subject||'ยังไม่มีแม่แบบ';$('mailBody').textContent=[m.body,m.signature].filter(Boolean).join('\n\n');$('mailType').textContent=data.followup?'HTML · 2 ฉบับ (Reply)':data.privateActive?'HTML · 1 ฉบับ':'ข้อความ · 1 ฉบับ';$('mailAssets').textContent=(data.assets||[]).filter(x=>x.kind==='inline').length+' รูป';renderAttachments(data);$('mailSaved').textContent=data.templateError?'แม่แบบไม่พร้อม':m.subject?'บันทึกแล้ว':'ยังไม่ได้บันทึก';$('edit').disabled=!!data.templateError||(!!data.privateActive&&!data.plainSource);$('plainBtn').hidden=!data.privateActive;const frame=$('mailHtml');frame.hidden=!data.previewHtml;$('mailBody').hidden=!!data.previewHtml;frame.srcdoc=data.previewHtml?'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; form-action \'none\'; base-uri \'none\'">'+data.previewHtml:''}
 $('edit').onclick=()=>{if(working||dirtyViews.has('editor')||!mail||(mail.privateActive&&!mail.plainSource))return;for(const k of ['subject','body','signature'])$(k).value=mail.message?.[k]||'';$('editDialog').showModal()};
 $('closeEdit').onclick=$('cancelEdit').onclick=()=>{if(!working)$('editDialog').close()};
-$('saveEdit').onclick=()=>action(async()=>{await call('managerSaveMessage',Object.fromEntries(['subject','body','signature'].map(k=>[k,$(k).value])));$('editDialog').close();refreshAfterWrite();toast('บันทึกแล้ว')});
+$('saveEdit').onclick=()=>action(async()=>{await call('managerSaveMessage',Object.fromEntries(['subject','body','signature'].map(k=>[k,$(k).value])));$('editDialog').close();refreshAfterWrite('template');toast('บันทึกแล้ว')});
 $('htmlBtn').onclick=()=>action(async()=>{
  const m=mail?.message||{};
  $('htmlSubject').value=m.subject||'';$('htmlPlain').value=[m.body,m.signature].filter(Boolean).join('\n\n');
@@ -111,9 +125,9 @@ $('htmlBtn').onclick=()=>action(async()=>{
 });
 $('closeHtml').onclick=$('cancelHtml').onclick=()=>{if(!working)$('htmlDialog').close()};
 $('htmlFile').onchange=()=>action(async()=>{const f=$('htmlFile').files[0];if(!f)return;if(f.size>100*1024)throw Error('HTML เกิน 100 KiB');$('htmlSource').value=await f.text()});
-$('saveHtml').onclick=()=>action(async()=>{if(mail?.followup&&!$('followupEnabled').checked&&!await ask('ปิดฉบับที่ 2','จะส่งเฉพาะฉบับแรก ยืนยันหรือไม่?'))return;await call('managerSaveHtmlTemplate',{subject:$('htmlSubject').value,body:$('htmlPlain').value,htmlBody:$('htmlSource').value,followup:$('followupEnabled').checked?{body:$('followupPlain').value,htmlBody:$('followupSource').value}:null});$('htmlDialog').close();refreshAfterWrite();toast('บันทึกแม่แบบ HTML แล้ว')});
+$('saveHtml').onclick=()=>action(async()=>{if(mail?.followup&&!$('followupEnabled').checked&&!await ask('ปิดฉบับที่ 2','จะส่งเฉพาะฉบับแรก ยืนยันหรือไม่?'))return;await call('managerSaveHtmlTemplate',{subject:$('htmlSubject').value,body:$('htmlPlain').value,htmlBody:$('htmlSource').value,followup:$('followupEnabled').checked?{body:$('followupPlain').value,htmlBody:$('followupSource').value}:null});$('htmlDialog').close();refreshAfterWrite('template');toast('บันทึกแม่แบบ HTML แล้ว')});
 $('importBtn').onclick=()=>{if(!working)$('importFile').click()};
-$('importFile').onchange=()=>action(async()=>{try{const f=$('importFile').files[0];if(!f)return;if(f.size>12*1024*1024)throw Error('ไฟล์เกิน 12 MiB');if(await ask('นำเข้าแม่แบบ HTML','ใช้แม่แบบที่ได้รับอนุญาตและไม่มีข้อมูลผู้รับเดิม?')){await call('managerUsePrivateTemplate',await f.text());refreshAfterWrite();toast('บันทึกแม่แบบแล้ว')}}finally{$('importFile').value=''}});
+$('importFile').onchange=()=>action(async()=>{try{const f=$('importFile').files[0];if(!f)return;if(f.size>12*1024*1024)throw Error('ไฟล์เกิน 12 MiB');if(await ask('นำเข้าแม่แบบ HTML','ใช้แม่แบบที่ได้รับอนุญาตและไม่มีข้อมูลผู้รับเดิม?')){await call('managerUsePrivateTemplate',await f.text());refreshAfterWrite('template');toast('บันทึกแม่แบบแล้ว')}}finally{$('importFile').value=''}});
 function formatAssetSize(n){return n>=1048576?(n/1048576).toFixed(2)+' MiB':Math.max(1,Math.ceil(n/1024))+' KiB'}
 function renderAttachments(data){
  const all=data.assets||[],items=all.filter(x=>x.kind==='attachment'),root=$('attachmentRows');
@@ -130,7 +144,7 @@ function renderAttachments(data){
    const f=await call('managerDownloadMailAttachment',item.name),raw=atob(f.dataBase64),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:f.mimeType}));
    const link=document.createElement('a');link.href=url;link.download=f.name;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   });
-  const remove=document.createElement('button');remove.className='secondary';remove.textContent='ลบ';remove.onclick=()=>action(async()=>{if(await ask('ลบไฟล์แนบ',item.name)){await call('managerRemoveMailAttachment',item.name);refreshAfterWrite();toast('ลบไฟล์แนบแล้ว')}});
+  const remove=document.createElement('button');remove.className='secondary';remove.textContent='ลบ';remove.onclick=()=>action(async()=>{if(await ask('ลบไฟล์แนบ',item.name)){await call('managerRemoveMailAttachment',item.name);refreshAfterWrite('template');toast('ลบไฟล์แนบแล้ว')}});
   row.append(info,down,remove);root.append(row);
  }
 }
@@ -140,14 +154,14 @@ async function addMailFiles(files){
  if(!files.length)return;
  if($('addAttachments').disabled)throw Error('บันทึกแม่แบบอีเมลก่อนเพิ่มไฟล์');
  const existing=mail?.assets||[];if(existing.length+files.length>20||existing.reduce((n,x)=>n+x.size,0)+files.reduce((n,x)=>n+x.size,0)>8*1024*1024)throw Error('รวมไฟล์และรูปภาพไม่เกิน 8 MiB / 20 รายการ');
- await call('managerAddMailAttachments',await Promise.all(files.map(readAttachmentFile)));refreshAfterWrite();toast('บันทึกไฟล์แนบแล้ว');
+ await call('managerAddMailAttachments',await Promise.all(files.map(readAttachmentFile)));refreshAfterWrite('template');toast('บันทึกไฟล์แนบแล้ว');
 }
 $('attachmentInput').onchange=()=>action(async()=>{try{await addMailFiles([...$('attachmentInput').files])}finally{$('attachmentInput').value=''}});
 const attachmentDrop=$('attachmentDrop');
 attachmentDrop.addEventListener('dragover',e=>{if(Array.from(e.dataTransfer?.types||[]).includes('Files')){e.preventDefault();e.dataTransfer.dropEffect='copy'}});
 attachmentDrop.addEventListener('drop',e=>{e.preventDefault();const files=Array.from(e.dataTransfer?.files||[]);if(files.length)action(()=>addMailFiles(files))});
 attachmentDrop.addEventListener('paste',e=>{const files=Array.from(e.clipboardData?.files||[]);if(files.length){e.preventDefault();action(()=>addMailFiles(files))}});
-$('plainBtn').onclick=()=>action(async()=>{if(await ask('กลับไปใช้ข้อความเดิม','ยืนยันเปลี่ยนแม่แบบ?')){await call('managerUsePlainTemplate');refreshAfterWrite()}});
+$('plainBtn').onclick=()=>action(async()=>{if(await ask('กลับไปใช้ข้อความเดิม','ยืนยันเปลี่ยนแม่แบบ?')){await call('managerUsePlainTemplate');refreshAfterWrite('template')}});
 function renderSettings(){const r=readiness||{},c=configs.find(c=>uiTabKey(c)===$('autoTab').value),books=new Map(configs.map(t=>[t.id,t.workbookName||t.label||t.id]));opts($('registeredBook'),[['','เลือกไฟล์เดิม หรือวางลิงก์ใหม่'],...books],inspected?.id||'');opts($('detachTarget'),[['','เลือกแท็บที่เชื่อมอยู่'],...configs.map(t=>[uiTabKey(t),t.label||t.sheet])],$('detachTarget').value);opts($('triggerBook'),[['all','ทุกไฟล์'],...books],$('triggerBook').value);$('detachedInfo').textContent=detachedConfigs.length?'ถอดแล้ว '+detachedConfigs.length+' แท็บ · เก็บประวัติไว้ตรวจส่งซ้ำ':'ถอดการเชื่อมต่อโดยไม่ลบชีตหรือประวัติ';renderConnectionControls();$('senderAccount').textContent=r.account||'—';$('headerAccount').textContent=r.account?'Google account':'—';$('accountState').textContent=r.senderReady?'ยืนยันแล้ว':'ยังไม่ยืนยัน';$('pin').disabled=!r.account||r.senderReady;$('sheetState').textContent=configs.length?new Set(configs.map(c=>c.id)).size+' ไฟล์ · '+configs.length+' แท็บที่บันทึกไว้':'ยังไม่ได้เชื่อมต่อ';
  const q=r.queue;$('queueState').textContent=q?('รอ '+q.pending+' รายการ · '+(q.stale?'ต้องตรวจงานค้าง':q.active?'กำลังส่ง':q.blocked?'จำกัดการส่ง':q.scheduled?'รอ Trigger':'หยุด')):'—';const all=r.tabs||[];$('triggerState').textContent=all.length&&all.every(t=>t.triggerReady)?'พร้อม':'ยังไม่พร้อม';$('restoreTrigger').disabled=!configs.length;$('upgradeTrigger').disabled=!configs.length;$('removeTrigger').disabled=!configs.length&&!r.triggerCount;$('cleanTriggers').disabled=!r.orphanCount;$('enabled').checked=c?.mode==='ON';$('enabled').disabled=!c;$('allowed').value=(c?.allowedStatuses||[]).join('\n');$('saveAuto').disabled=!c;$('migrationState').textContent=r.migration?(r.migration.phase==='importing'?'นำเข้าไม่ครบ · นำเข้าไฟล์เดิมอีกครั้ง':'นำเข้าแล้ว · เตรียมการเชื่อมต่อก่อนเปิดส่ง'):'ส่งออกเมื่อทุกแท็บ OFF และคิวว่าง';$('prepareMigration').disabled=r.migration?.phase!=='prepare';$('exportMigration').disabled=!!r.migration||configs.some(t=>t.mode!=='OFF')||!!q?.active||!!q?.pending;$('systemState').textContent=(r.senderReady?'ผู้ส่งพร้อม':'ตรวจบัญชีผู้ส่ง')+' · '+(r.templateReady?'แม่แบบพร้อม':'ตรวจแม่แบบ')+' · '+(r.gmailReady?'Gmail API พร้อม':'ตรวจสิทธิ์ Gmail')+(r.gmailBlock?' · จำกัดการส่ง':'');$('saveSheet').disabled=!inspected||!headers.length
 }
@@ -192,13 +206,13 @@ $('migrationFile').onchange=()=>{const file=$('migrationFile').files[0];$('migra
  if(file.size>4*1024*1024)throw Error('ไฟล์ Backup ใหญ่เกิน 4 MiB');
  const raw=await file.text(),v=await call('managerInspectMigration',raw);
  if(!await ask('นำเข้า Backup แบบ OFF','จาก '+v.sourceAccount+'\n'+v.tabs+' แท็บ · '+v.evidence+' หลักฐาน · '+v.audits+' ประวัติล้างสถานะ · ค้าง 1/2 '+v.partial+' รายการ\nยืนยันว่าหยุดโปรเจกต์เก่าแล้ว ใช้ชีตเดิม และจะไม่ส่งทันที?'))return;
- await call('managerImportMigration',raw,true);refreshAfterWrite();toast('นำเข้าแล้ว · ยังไม่เปิดส่ง');
+ await call('managerImportMigration',raw,true);refreshAfterWrite('all');toast('นำเข้าแล้ว · ยังไม่เปิดส่ง');
 })};
 $('prepareMigration').onclick=()=>action(async()=>{
  if(!await ask('เตรียมบัญชีใหม่','ยืนยันว่าโปรเจกต์เก่าหยุดแล้ว และอนุญาตปรับสิทธิ์คอลัมน์ระบบกับติดตั้ง Trigger สำหรับบัญชีนี้? ทุกแท็บจะยังปิดส่งอยู่'))return;
- await call('managerPrepareMigration',true);refreshAfterWrite();toast('เตรียมการเชื่อมต่อแล้ว · ยังไม่เปิดส่ง');
+ await call('managerPrepareMigration',true);refreshAfterWrite('all');toast('เตรียมการเชื่อมต่อแล้ว · ยังไม่เปิดส่ง');
 });
 show('dashboard');
 
-$('wakeQueue').onclick=()=>action(async()=>{await call('managerWakeQueue');refreshAfterWrite()});
+$('wakeQueue').onclick=()=>action(async()=>{await call('managerWakeQueue');refreshAfterWrite('delivery')});
 </script></body></html>
