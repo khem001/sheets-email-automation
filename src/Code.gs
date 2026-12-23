@@ -1,4 +1,4 @@
-/** SBR Email Automation V4.20 — email-only, durable FIFO, fast dispatch and focused dashboard. */
+/** SBR Email Automation V4.21 — email-only, direct large MIME transport and recoverable queue wake. */
 const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมลอัตโนมัติ',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','ON']});
 function props_(){return PropertiesService.getScriptProperties()}
 // The web deployment is explicitly MYSELF / USER_DEPLOYING.
@@ -201,8 +201,10 @@ function sendApprovedRow_(sh,c,row,actor,expected){
  const email=before.email.trim();
  if(!validEmail_(email))return fail('INVALID_RECIPIENT');
  const gate=gmailGate_();if(gate)return fail(gate);
- let m,msg,raw,t=Date.now();try{m=message_();msg=compose_(m);raw=gmailRaw_(msg,email,admin_());}catch(e){gmailDiagnostic_('prepare',e);return fail('INVALID_TEMPLATE')}finally{queueTiming_('prepare',t)}
+ let m,msg,raw,t=Date.now();try{m=message_();msg=compose_(m);}catch(e){gmailDiagnostic_('prepare',e);return fail('INVALID_TEMPLATE')}finally{queueTiming_('prepare',t)}
  t=Date.now();try{if(duplicateDelivery_(c,row,email))return fail('DUPLICATE_DELIVERY')}catch(_){return fail('DUPLICATE_CHECK_FAILED')}finally{queueTiming_('duplicate-check',t)}
+ // Skip MIME assembly for duplicate recipients; still validate the template before checking evidence.
+ t=Date.now();try{raw=gmailRaw_(msg,email,admin_())}catch(e){gmailDiagnostic_('mime-prepare',e);return fail('INVALID_TEMPLATE')}finally{queueTiming_('mime-prepare',t)}
 
  // The worker's locked commit performs this live recheck; avoid a duplicate outside-lock read.
  if(!queueWorkerContext_){
@@ -279,6 +281,13 @@ function gmailRaw_(msg,email,sender,parentId){
  }
  if((msg.attachments||[]).length)body=mimeMulti_('mixed',[body,...msg.attachments.map(blob=>mimeAsset_(blob,''))]);
  const raw='From: '+sender+'\r\nTo: '+email+'\r\nSubject: '+mimeWords_((parentId?'Re: ':'')+msg.subject)+'\r\nMIME-Version: 1.0\r\n'+(parentId?'In-Reply-To: '+parentId+'\r\nReferences: '+parentId+'\r\n':'')+body+'\r\n';
+ // MIME output is ASCII (encoded subject/text/assets and validated addresses).
+ // Large mail uses the same RFC822 media upload as before, without whole-message
+ // Base64URL encode/decode. Small mail and legacy callers retain the JSON path.
+ const encodedLength=4*Math.ceil(raw.length/3);
+ if(queueWorkerContext_&&encodedLength>GMAIL_RAW_JSON_LIMIT){
+  return {mediaBlob:Utilities.newBlob(raw,'message/rfc822','message.eml'),length:encodedLength};
+ }
  return Utilities.base64EncodeWebSafe(Utilities.newBlob(raw).getBytes());
 }
 // Compact hourly buckets, minute resolution; independent of row status and reset audit.
@@ -345,7 +354,9 @@ function gmailSendTransport_(raw,threadId){
  const resource=threadId?{threadId}:{};
  let sent;const started=Date.now();
  try{
-  if(raw.length>GMAIL_RAW_JSON_LIMIT){
+  if(raw&&typeof raw==='object'&&raw.mediaBlob){
+   sent=Gmail.Users.Messages.send(resource,'me',raw.mediaBlob);
+  }else if(raw.length>GMAIL_RAW_JSON_LIMIT){
    const blob=Utilities.newBlob(Utilities.base64DecodeWebSafe(raw),'message/rfc822','message.eml');
    sent=Gmail.Users.Messages.send(resource,'me',blob);
   }else sent=Gmail.Users.Messages.send({...resource,raw},'me');
@@ -528,8 +539,10 @@ function queueEnqueue_(sh,c,row,actor,current,kind){
  // Durable first. A failure between this write and the sheet update cannot send because snapshot validation fails.
  p.setProperty(key,serialized);
  if(kind==='first'){status.setValue(queuedStatus);SpreadsheetApp.flush()}
- // Arm a durable fallback before returning approval. A fast-start is attempted only after the lock is released.
- if(!active)queueSchedule_();
+ // The approval is already durable. Attempt to arm the fallback; if Google
+ // rejects trigger creation, still return QUEUED so the caller can fast-start.
+ // No send occurs unless queueClaim_ first installs a recovery watchdog.
+ if(!active)try{queueSchedule_()}catch(error){console.log(JSON.stringify({event:'EMAIL_WAKE_DEFERRED'}))}
  return 'QUEUED';
 }
 function queueCancelPending_(c,row){

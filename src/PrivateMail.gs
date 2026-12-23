@@ -64,10 +64,11 @@ function assertMailPaused_(){if(tabs_().some(c=>c.mode!=='OFF'))throw Error('Pau
 function readDriveMail_(cfg){
  if(!/^[a-zA-Z0-9_-]{10,200}$/.test(cfg.id||'')||!/^[a-f0-9]{64}$/.test(cfg.hash||''))throw Error('Invalid template metadata.');
  const file=DriveApp.getFileById(cfg.id);
- if(file.isTrashed()||file.getSize()>MAIL_JSON_LIMIT)throw Error('Saved template unavailable or too large.');
+ if(file.isTrashed())throw Error('Saved template unavailable or too large.');
+ const size=file.getSize();if(size>MAIL_JSON_LIMIT)throw Error('Saved template unavailable or too large.');
  // Recheck Drive identity and revision on every recipient; reuse decoded bytes only within this execution.
  const revision=queueWorkerContext_&&typeof file.getLastUpdated==='function'?file.getLastUpdated().getTime():NaN;
- const key=Number.isFinite(revision)?JSON.stringify([cfg.id,cfg.hash,revision,file.getSize()]):null;
+ const key=Number.isFinite(revision)?JSON.stringify([cfg.id,cfg.hash,revision,size]):null;
  if(key&&queueMailCache_?.key===key)return queueMailCache_.mail;
  const m=validateLocalMail_(file.getBlob().getDataAsString('UTF-8'));
  if(m.hash!==cfg.hash)throw Error('Saved template integrity check failed.');

@@ -120,6 +120,15 @@ rows[2][12]=false;handleApprovalEdit(ev(2,'FALSE'));rows[2][12]=true;assert.equa
  assert.throws(()=>queueLock_(()=>queueFinish_(claimedAgain,false)),/trigger quota/);
  assert.equal(queueActive_(),null);assert.equal(queueJobs_().length,1);assert.equal(timers[0].getUniqueId(),oldWatchdog);
  failTimer=false;wake();assert.equal(queueJobs_().length,0);assert.equal(timers.length,0);
+ // Initial scheduling failure must not falsely reject an already durable approval.
+ rows[4]={2:'Wake failure',4:'wake@example.invalid',12:true,13:''};failTimer=true;
+ assert.equal(add(4),'QUEUED');assert.equal(statusCode_(rows[4][13]),'QUEUED');
+ assert.equal(queueJobs_().length,1);assert.equal(timers.length,0);
+ assert.equal(managerStartApprovedQueue().deferred,true);assert.equal(queueActive_(),null);
+ const beforeRecovery=fastSent;failTimer=false;
+ assert.equal(managerStartApprovedQueue().processed,1);
+ assert.equal(fastSent,beforeRecovery+1);assert.equal(queueJobs_().length,0);assert.equal(timers.length,0);
+ assert.equal(managerStartApprovedQueue().processed,0);assert.equal(fastSent,beforeRecovery+1);
 
 `)(assert,{log:()=>{}});
 console.log('V4.14 FIFO, no idle timer, cancellation, quota pause and expired claim tests passed.');
