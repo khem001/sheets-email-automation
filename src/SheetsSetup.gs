@@ -44,7 +44,7 @@ function setupSystem(){
 function verifySheetSetup(){
  admin_();const all=tabs_(),triggers=ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()===SEA.handler);
  let templateReady=false;try{compose_(message_());templateReady=true}catch(_){}
- const result={version:'4.23',templateReady,senderReady:senderReady_(),tabs:all.map(c=>({sheet:c.sheet,mode:c.mode,configured:!needsEligibility_(c)||eligibilityReady_(c),sendCol:c.sendCol,statusCol:c.statusCol,triggerReady:triggers.some(t=>t.getUniqueId()===c.uid)})),triggerCount:triggers.length};
+ const result={version:'4.24',templateReady,senderReady:senderReady_(),tabs:all.map(c=>({sheet:c.sheet,mode:c.mode,configured:!needsEligibility_(c)||eligibilityReady_(c),sendCol:c.sendCol,statusCol:c.statusCol,triggerReady:triggers.some(t=>t.getUniqueId()===c.uid)})),triggerCount:triggers.length};
  console.log(JSON.stringify(result));return result;
 }
 function enableSheetSending(){

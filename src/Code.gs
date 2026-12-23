@@ -1,4 +1,4 @@
-/** SBR Email Automation V4.23 — execution-local prepared MIME and shared display reads. */
+/** SBR Email Automation V4.24 — scoped display requests and short-lived browser cache. */
 const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมลอัตโนมัติ',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','ON']});
 function props_(){return PropertiesService.getScriptProperties()}
 // The web deployment is explicitly MYSELF / USER_DEPLOYING.

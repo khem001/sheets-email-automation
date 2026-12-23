@@ -1,5 +1,5 @@
 /** Private Discord email console. All public endpoints authenticate the installer. */
-function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.23 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
+function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.24 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
 function sheetId_(url){const m=String(url).trim().match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)(?:\/|$)/);if(!m)throw Error('Use a Google Sheets link.');return m[1]}
 function getSheet_(id,gid){const ss=SpreadsheetApp.openById(id),sh=ss.getSheets().find(s=>s.getSheetId()===Number(gid));if(!sh)throw Error('Sheet not found.');return sh}
 function headers_(sh){return sh.getLastColumn()?sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(x=>x.trim()):[]}
@@ -167,17 +167,21 @@ function perfDisplayColumns_(sh,row,n,columns){
  return out;
 }
 
-function recipientIndex_(sh,c,deadline){
+function recipientIndex_(sh,c,deadline,summaryOnly=false){
  deadline=deadline||readDeadline_();
  const count=Math.max(0,sh.getLastRow()-1);
  const rows=[],freq=new Map(),packages=new Set(),summary={total:0,sent:0,pending:0,review:0,duplicate:0,invalid:0};
  for(let start=0;start<count;start+=2000){
   checkReadTime_(deadline);
-  const n=Math.min(2000,count-start),columns=perfDisplayColumns_(sh,start+2,n,[c.nameCol,c.emailCol,c.statusCol,c.packageCol,c.noteCol,c.legacySentCol,c.eligibilityCol]),read=col=>columns.get(col)||Array(n).fill('');
+  const n=Math.min(2000,count-start),columns=perfDisplayColumns_(sh,start+2,n,[c.nameCol,c.emailCol,c.statusCol,c.legacySentCol,...(summaryOnly?[]:[c.packageCol,c.noteCol,c.eligibilityCol])]),read=col=>columns.get(col)||Array(n).fill('');
   const names=read(c.nameCol),emails=read(c.emailCol),statuses=read(c.statusCol),pkg=read(c.packageCol),notes=read(c.noteCol),legacy=read(c.legacySentCol),eligibility=read(c.eligibilityCol),boxes=sh.getRange(start+2,c.sendCol,n,1).getValues().flat();
   for(let i=0;i<n;i++){
    if(!names[i].trim()&&!emails[i].trim())continue;
    const email=emailKey_(emails[i]),invalid=!validEmail_(emails[i].trim());
+   if(summaryOnly){
+    const row={id:c.id,gid:c.gid,row:start+i+2,email:emails[i],status:statuses[i],checked:boxes[i]===true,legacySent:!!legacy[i],invalid};
+    row.category=rowCategory_(row);rows.push(row);continue;
+   }
    const row={id:c.id,gid:c.gid,sheet:tabLabel_(c),mode:c.mode,noteMapped:!!c.noteCol,row:start+i+2,name:names[i],email:emails[i],package:pkg[i],note:notes[i],eligibility:eligibility[i].trim(),eligible:!needsEligibility_(c)||eligibilityAllowed_(c,eligibility[i]),status:statuses[i],checked:boxes[i]===true,legacySent:!!legacy[i],invalid};
    row.locked=row.eligible===false||row.legacySent||!retryable_(row.status)||row.checked||row.invalid||c.mode!=='ON';
    row.category=rowCategory_(row);
@@ -186,6 +190,7 @@ function recipientIndex_(sh,c,deadline){
    summary.total++;summary[row.category]++;if(invalid)summary.invalid++;
   }
  }
+ if(summaryOnly)return {rows,packages:[],packageOverflow:false};
  for(const row of rows){row.duplicate=(freq.get(emailKey_(row.email))||0)>1;if(row.duplicate)summary.duplicate++;}
  const allPackages=[...packages].sort((a,b)=>a.localeCompare(b,'th'));
  return {rows,summary,packages:allPackages.slice(0,500),packageOverflow:allPackages.length>500};
@@ -212,7 +217,7 @@ function perfEditor_(options){
 function managerState(view,offset,filters,options){
  const sender=admin_();if(view==='editor')return perfEditor_(options);
  const properties=props_().getProperties(),registered=registeredTabs_(properties),tabs=registered.filter(c=>!c.detached),publicTabs=tabs.map(publicTab_);
- if(view==='settings'||view==='sheets')return {connected:!!tabs.length,tabs:publicTabs,detached:registered.filter(c=>c.detached).map(publicTab_),connection:publicTabs[0]||null,mode:'OFF',...(view==='settings'?{readiness:readiness_(tabs)}: {})};
+ if(view==='settings'||view==='sheets')return {connected:!!tabs.length,tabs:publicTabs,detached:registered.filter(c=>c.detached).map(publicTab_),connection:publicTabs[0]||null,mode:'OFF',...(view==='settings'?{readiness:readiness_(tabs,['account','sheets','automation','trigger','system'].includes(options?.settingsScope)?options.settingsScope:'system')}: {})};
  if(!tabs.length)return {connected:false,tabs:[],...(view==='dashboard'?{usage:gmailUsage_(),sender}: {})};
  if(!['dashboard','recipients'].includes(view))throw Error('Unknown view.');
  const target=String(filters?.tab??'all'),selected=target==='all'?tabs:[selectTab_(tabs,target)].filter(Boolean);
@@ -231,7 +236,7 @@ function managerState(view,offset,filters,options){
   const packageOk=readPackage&&c.packageCol&&header_(sh,c.packageCol)===c.packageHeader;
   const noteOk=view==='recipients'&&c.noteCol&&header_(sh,c.noteCol)===c.noteHeader;
   if(readPackage&&c.packageCol&&!packageOk)warnings.push('packageMapping');
-  const idx=recipientIndex_(sh,{...c,packageCol:packageOk?c.packageCol:0,noteCol:noteOk?c.noteCol:0},deadline);
+  const idx=recipientIndex_(sh,{...c,packageCol:packageOk?c.packageCol:0,noteCol:noteOk?c.noteCol:0},deadline,view==='dashboard');
   for(const row of idx.rows){selectedRows.push(row);track(emailKey_(row.email),row.legacySent||!retryable_(row.status))}
   idx.packages.forEach(p=>packages.add(p));if(idx.packageOverflow)warnings.push('packageOverflow');
  }
@@ -376,18 +381,22 @@ function triggerReady_(c){
  const ts=workbookTriggers_(c.id);
  return ts.length===1&&ts[0].getUniqueId()===c.uid;
 }
-function readiness_(configuredTabs=tabs_()){
+function readiness_(configuredTabs=tabs_(),scope='system'){
  const account=admin_(),expected=props_().getProperty('SBR_SENDER_EMAIL')||'';
- let templateReady=false;try{const m=message_();compose_(m);templateReady=true}catch(_){}
+ const basic={account,expected,senderReady:senderReady_()};
+ // The ordinary account, mapping and automation panels need only configuration.
+ // Keep full readiness as the default for existing callers and the System panel.
+ if(['account','sheets','automation'].includes(scope))return basic;
+ let templateReady=false;if(scope!=='trigger')try{const m=message_();compose_(m);templateReady=true}catch(_){}
  const managed=managedTriggers_(),books=new Map();
  const tabs=configuredTabs.map(c=>{
   let sourceReady=false,triggerReady=false;
-  try{if(!books.has(c.id))books.set(c.id,SpreadsheetApp.openById(c.id));source_(c,books.get(c.id));sourceReady=true}catch(_){}
+  if(scope!=='trigger')try{if(!books.has(c.id))books.set(c.id,SpreadsheetApp.openById(c.id));source_(c,books.get(c.id));sourceReady=true}catch(_){}
   try{const ts=managed.filter(t=>t.getTriggerSourceId()===c.id);triggerReady=ts.length===1&&ts[0].getUniqueId()===c.uid}catch(_){}
   return {id:c.id,gid:c.gid,sheet:c.sheet,sourceReady,triggerReady,triggerVersion:c.triggerVersion||0,eligibilityReady:!needsEligibility_(c)||eligibilityReady_(c)};
  });
  const activeIds=new Set(tabs.map(c=>c.id));
- return {account,expected,senderReady:senderReady_(),templateReady,gmailReady:gmailAuthorizationReady_(),gmailBlock:gmailBlock_(),queue:queueStatus_(),migration:migrationStatus_(),tabs,triggerCount:managed.length,orphanCount:managed.filter(t=>!activeIds.has(t.getTriggerSourceId())).length};
+ return {...basic,...(scope==='trigger'?{}:{templateReady,gmailReady:gmailAuthorizationReady_(),gmailBlock:gmailBlock_(),migration:migrationStatus_()}),queue:queueStatus_(),tabs,triggerCount:managed.length,orphanCount:managed.filter(t=>!activeIds.has(t.getTriggerSourceId())).length};
 }
 function managerPinSender(expected){
  const actor=admin_();

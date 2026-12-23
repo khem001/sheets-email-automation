@@ -1,7 +1,7 @@
 const fs=require('node:fs'),assert=require('node:assert/strict');
 const code=fs.readFileSync('src/Code.gs','utf8'),back=fs.readFileSync('src/ManagerBackend.gs','utf8'),html=fs.readFileSync('src/Manager.html','utf8');
 new Function(code);new Function(back);new Function(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
-assert.ok(!html.includes('V4.15'));assert.ok(html.includes('V4.23'));
+assert.ok(!html.includes('V4.15'));assert.ok(html.includes('V4.24'));
 new Function('assert',code+'\n'+back+String.raw`
 const names=['ลำดับ','ชื่อ–นามสกุล','เบอร์โทร','อีเมล','Skill Pass','แพ็กเกจที่มี','วันหมดอายุ','ตรวจสอบ Community','สถานะการโทร','ผลการติดตาม','เหตุผลที่ไม่เข้าร่วม Community','แถวต้นทาง',SEA.sendHeader,SEA.statusHeader];
 const c={id:'book',gid:7,sheet:'07 Call List',nameCol:2,nameHeader:names[1],emailCol:4,emailHeader:names[3],sendCol:12,statusCol:13,sendHeader:SEA.sendHeader,statusHeader:SEA.statusHeader,mode:'OFF',approvers:['owner@example.invalid','other@example.invalid'],eligibilityCol:9,eligibilityHeader:names[8],allowedStatuses:['พร้อม'],uid:'edit'};
