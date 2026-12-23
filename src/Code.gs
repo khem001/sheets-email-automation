@@ -1,4 +1,4 @@
-/** SBR Email Automation V4.21 — email-only, direct large MIME transport and recoverable queue wake. */
+/** SBR Email Automation V4.22 — safe column relocation and accurate version display. */
 const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมลอัตโนมัติ',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','ON']});
 function props_(){return PropertiesService.getScriptProperties()}
 // The web deployment is explicitly MYSELF / USER_DEPLOYING.
@@ -130,13 +130,14 @@ function deliveryBook_(id){
 function source_(c,workbook){
  if(!c)throw Error('Connect a spreadsheet first.');
  const ss=workbook&&workbook.getId()===c.id?workbook:deliveryBook_(c.id),sh=ss.getSheets().find(s=>s.getSheetId()===c.gid);
- if(!sh)throw Error('Sheet headers changed. Turn OFF and reconnect.');
+ if(!sh)throw Error('ไม่พบแท็บ '+c.sheet+' · ปิดการส่งและตรวจการเชื่อมต่อ');
  const required=[['nameCol','nameHeader'],['emailCol','emailHeader'],['sendCol','sendHeader'],['statusCol','statusHeader']],cols=[...required.map(([k])=>c[k]),c.eligibilityCol,c.legacySentCol].filter(Boolean);
- const width=Math.max(...cols);if(!Number.isInteger(width)||width<1||width>sh.getMaxColumns())throw Error('Sheet headers changed. Turn OFF and reconnect.');
+ const width=Math.max(...cols);if(!Number.isInteger(width)||width<1||width>sh.getMaxColumns())throw Error(c.sheet+' · ตำแหน่งคอลัมน์เดิมอยู่นอกชีต กรุณาปิดการส่งและบันทึกการเชื่อมต่อใหม่');
  const headers=sh.getRange(1,1,1,width).getDisplayValues()[0],at=col=>String(headers[col-1]||'').trim();
- if(!required.every(([k,h])=>c[k]&&at(c[k])===c[h]))throw Error('Sheet headers changed. Turn OFF and reconnect.');
- if(c.eligibilityCol&&at(c.eligibilityCol)!==c.eligibilityHeader)throw Error('Eligibility header changed. Pause and reconnect.');
- if(c.legacySentCol&&at(c.legacySentCol)!=='Sent At')throw Error('Legacy Sent At header changed.');
+ const changed=(col,expected)=>Error(c.sheet+' · คอลัมน์ '+col+' ต้องเป็น “'+expected+'” แต่พบ “'+(at(col)||'ว่าง')+'” · ปิดการส่งและบันทึกการเชื่อมต่อใหม่');
+ for(const [k,h] of required)if(!c[k]||at(c[k])!==c[h])throw changed(c[k],c[h]);
+ if(c.eligibilityCol&&at(c.eligibilityCol)!==c.eligibilityHeader)throw changed(c.eligibilityCol,c.eligibilityHeader);
+ if(c.legacySentCol&&at(c.legacySentCol)!=='Sent At')throw changed(c.legacySentCol,'Sent At');
  return sh;
 }
 const SHEET_STATUS_LABELS={QUEUED:'รอส่ง (QUEUED)',SENDING:'กำลังส่ง (SENDING)',SENT:'ส่งครบแล้ว (SENT)',QUEUE_CANCELLED:'ยกเลิกก่อนส่ง (QUEUE_CANCELLED)',REVIEW_REQUIRED:'ต้องตรวจสอบ (REVIEW_REQUIRED)',DISABLED:'ระบบปิด (DISABLED)',DUPLICATE_DELIVERY:'เคยส่งแล้ว (DUPLICATE_DELIVERY)',INELIGIBLE_STATUS:'สถานะไม่อนุญาต (INELIGIBLE_STATUS)',FIRST_SENT:'ส่งฉบับแรกแล้ว (FIRST_SENT)',FOLLOWUP_SENDING:'กำลังส่งฉบับที่สอง (FOLLOWUP_SENDING)',FOLLOWUP_REVIEW:'ตรวจสอบฉบับที่สอง (FOLLOWUP_REVIEW)'};

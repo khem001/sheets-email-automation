@@ -1,0 +1,38 @@
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const code=fs.readFileSync('src/Code.gs','utf8'),back=fs.readFileSync('src/ManagerBackend.gs','utf8'),html=fs.readFileSync('src/Manager.html','utf8');
+new Function(code);new Function(back);new Function(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
+assert.ok(!html.includes('V4.15'));assert.ok(html.includes('V4.22'));
+new Function('assert',code+'\n'+back+String.raw`
+const names=['ลำดับ','ชื่อ–นามสกุล','เบอร์โทร','อีเมล','Skill Pass','แพ็กเกจที่มี','วันหมดอายุ','ตรวจสอบ Community','สถานะการโทร','ผลการติดตาม','เหตุผลที่ไม่เข้าร่วม Community','แถวต้นทาง',SEA.sendHeader,SEA.statusHeader];
+const c={id:'book',gid:7,sheet:'07 Call List',nameCol:2,nameHeader:names[1],emailCol:4,emailHeader:names[3],sendCol:12,statusCol:13,sendHeader:SEA.sendHeader,statusHeader:SEA.statusHeader,mode:'OFF',approvers:['owner@example.invalid','other@example.invalid'],eligibilityCol:9,eligibilityHeader:names[8],allowedStatuses:['พร้อม'],uid:'edit'};
+let anchors=[['approval',13,2],['status',14,1]],writes=[],saved=null;
+const store={'DISCORD_MAP:book:7':JSON.stringify({sendCol:12,statusCol:13,sendHeader:SEA.sendHeader,statusHeader:SEA.statusHeader})};
+const SpreadsheetApp={ProtectionType:{RANGE:'RANGE'},newDataValidation:()=>({requireCheckbox(){return this},setAllowInvalid(){return this},build(){return {}}}),flush:()=>{}};
+const sh={getName:()=>c.sheet,getSheetId:()=>7,getParent:()=>({getName:()=> 'Book'}),getLastRow:()=>4,getMaxRows:()=>5,getLastColumn:()=>14,getMaxColumns:()=>14,getProtections:()=>anchors.map(([key,col,row])=>({getDescription:()=>SEA.prefix+'7:'+key,getRange:()=>({getColumn:()=>col,getNumColumns:()=>1,getRow:()=>row})})),getRange:(row,col,n,w)=>({getDisplayValues:()=>[names.slice(col-1,col-1+(w||1))],getDisplayValue:()=>names[col-1],setDataValidation:()=>writes.push(['validation',row,col]),setValues:()=>{throw Error('Must not write header')},setValue:()=>{throw Error('Must not write history')},clearNote:()=>{throw Error('Must not clear receipt')}})};
+admin_=()=>c.approvers[0];props_=()=>({getProperty:k=>store[k]??null,setProperty:(k,v)=>{store[k]=v}});locked_=f=>f();getSheet_=()=>sh;registeredTab_=()=>saved||c;tab_=()=>saved||c;tabs_=()=>[saved||c];saveTab_=v=>{saved=v};queueJobs_=()=>[];protection_=(sh,r,key,allowed)=>writes.push(['protection',key,allowed]);ensureWorkbookTrigger_=()=> 'edit';
+assert.deepEqual(mappedPair_(sh,names,c),{sendCol:13,statusCol:14,legacySentCol:0,relocated:true});
+assert.equal(mappedPair_(sh,names,{...c,sendCol:13,statusCol:14}).relocated,false);
+assert.equal(mappedPair_(sh,names,{...c,sendHeader:'ส่งอีเมล Discord'}).sendCol,13);
+assert.throws(()=>mappedPair_(sh,[...names,SEA.statusHeader],c));
+assert.throws(()=>mappedPair_(sh,names.slice(0,13),c));
+anchors=[['approval',12,2],['status',13,1]];
+assert.throws(()=>mappedPair_(sh,names,c),/Protected ranges/);
+anchors=[['approval',13,2],['status',14,1]];
+const req={url:'https://docs.google.com/spreadsheets/d/book/edit',gid:7,kind:'auto',headers:names.slice(),nameCol:2,emailCol:4,eligibilityCol:9,allowedStatuses:['พร้อม'],packageCol:6,noteCol:10};
+c.mode='ON';assert.throws(()=>managerConnect(req),/ปิดการส่ง/);c.mode='OFF';
+queueJobs_=()=>[{id:'book',gid:7}];assert.throws(()=>managerConnect(req),/คิวเดิม/);queueJobs_=()=>[];
+assert.throws(()=>managerConnect({...req,emailCol:3}),/ชื่อและอีเมลเดิม/);
+assert.equal(writes.length,0);
+const result=managerConnect(req);assert.equal(result.created,false);assert.equal(result.relocated,true);assert.equal(result.mode,'OFF');assert.equal(saved.sendCol,13);assert.equal(saved.statusCol,14);assert.deepEqual(saved.approvers,c.approvers);assert.deepEqual(saved.allowedStatuses,['พร้อม']);
+assert.equal(JSON.parse(store['DISCORD_MAP:book:7']).statusCol,14);
+assert.equal(writes.filter(w=>w[0]==='validation').length,1);assert.deepEqual(writes.find(w=>w[1]==='approval')[2],c.approvers);
+assert.equal(managerConnect(req).relocated,false);
+`)(assert);
+const ui=html.slice(html.indexOf('function liveMappedColumn('),html.indexOf('function fillMapping('));
+new Function('assert',ui+String.raw`
+const c={sendCol:12,statusCol:13,eligibilityCol:9,mappedHeaders:{sendCol:'Send',statusCol:'Status',eligibilityCol:'Call'}};
+assert.equal(liveMappedColumn(['Other','Send','Status','Call'],c,'statusCol'),'3');
+assert.equal(liveMappedColumn(['Other','Send','Status','Call'],c,'eligibilityCol'),'4');
+assert.equal(liveMappedColumn(['Status','Status'],c,'statusCol'),'');
+`)(assert);
+console.log('V4.22 column relocation, protection anchors, paused remap, unchanged history and version checks passed.');

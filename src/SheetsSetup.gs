@@ -18,7 +18,7 @@ function sbrSetupPlan_(config){
   const h=headers_(sh),old=registeredTab_(ss.getId(),sh.getSheetId());
   const col=(value,label)=>{const n=Number(value);if(!Number.isInteger(n)||n<1||n>h.length||!h[n-1])throw Error('Invalid '+label+' column.');return n};
   const n=col(t.nameCol||(old&&old.nameCol),'name'),e=col(t.emailCol||(old&&old.emailCol),'email'),s=t.eligibilityCol?col(t.eligibilityCol,'customer status'):0;
-  const p=props_(),record=p.getProperty('DISCORD_MAP:'+ss.getId()+':'+sh.getSheetId()),pair=record?JSON.parse(record):findPair_(h);
+  const p=props_(),record=p.getProperty('DISCORD_MAP:'+ss.getId()+':'+sh.getSheetId()),pair=mappedPair_(sh,h,record?JSON.parse(record):old);
   if(new Set([n,e,s]).size!==3||pair&&[pair.sendCol,pair.statusCol,pair.legacySentCol].some(x=>[n,e,s].includes(x)))throw Error('Mapped columns overlap.');
   const allowed=normalizeAllowedStatuses_(t.allowedStatuses||[]);if(allowed.length&&!s)throw Error('Map customer status before restricting sending.');
   const opts={};for(const k of ['package','note','nickname','phone','purchase'])opts[k+'Col']=t[k+'Col']===undefined?((old&&old[k+'Col'])||0):t[k+'Col'];
@@ -44,7 +44,7 @@ function setupSystem(){
 function verifySheetSetup(){
  admin_();const all=tabs_(),triggers=ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()===SEA.handler);
  let templateReady=false;try{compose_(message_());templateReady=true}catch(_){}
- const result={version:'4.15',templateReady,senderReady:senderReady_(),tabs:all.map(c=>({sheet:c.sheet,mode:c.mode,configured:!needsEligibility_(c)||eligibilityReady_(c),sendCol:c.sendCol,statusCol:c.statusCol,triggerReady:triggers.some(t=>t.getUniqueId()===c.uid)})),triggerCount:triggers.length};
+ const result={version:'4.22',templateReady,senderReady:senderReady_(),tabs:all.map(c=>({sheet:c.sheet,mode:c.mode,configured:!needsEligibility_(c)||eligibilityReady_(c),sendCol:c.sendCol,statusCol:c.statusCol,triggerReady:triggers.some(t=>t.getUniqueId()===c.uid)})),triggerCount:triggers.length};
  console.log(JSON.stringify(result));return result;
 }
 function enableSheetSending(){

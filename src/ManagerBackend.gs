@@ -1,5 +1,5 @@
 /** Private Discord email console. All public endpoints authenticate the installer. */
-function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.16 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
+function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.22 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
 function sheetId_(url){const m=String(url).trim().match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)(?:\/|$)/);if(!m)throw Error('Use a Google Sheets link.');return m[1]}
 function getSheet_(id,gid){const ss=SpreadsheetApp.openById(id),sh=ss.getSheets().find(s=>s.getSheetId()===Number(gid));if(!sh)throw Error('Sheet not found.');return sh}
 function headers_(sh){return sh.getLastColumn()?sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(x=>x.trim()):[]}
@@ -20,6 +20,28 @@ function findPair_(h){
  if(a.length||b.length){if(a.length!==1||b.length!==1||old.length)throw Error('Incomplete or conflicting Discord columns. Review manually.');return {sendCol:a[0],statusCol:b[0]}}
  return old[0]||null;
 }
+// A relocation is accepted only when the existing named protections follow the
+// uniquely identified system columns. Never infer delivery history from empty columns.
+function mappedPair_(sh,h,recorded){
+ const found=findPair_(h);
+ if(!recorded)return found;
+ const at=col=>h[col-1]||'',positions=name=>name?h.map((v,i)=>v===name?i+1:0).filter(Boolean):[];
+ const same=recorded.sendCol>0&&recorded.statusCol>0&&recorded.sendHeader&&recorded.statusHeader&&at(recorded.sendCol)===recorded.sendHeader&&at(recorded.statusCol)===recorded.statusHeader&&recorded.sendCol!==recorded.statusCol&&(!recorded.legacySentCol||at(recorded.legacySentCol)==='Sent At');
+ if(same){
+  if(found&&(found.sendCol!==recorded.sendCol||found.statusCol!==recorded.statusCol||Number(found.legacySentCol||0)!==Number(recorded.legacySentCol||0)))throw Error('พบคอลัมน์ระบบขัดแย้งกัน · '+sh.getName());
+  return {...recorded,relocated:false};
+ }
+ const send=positions(recorded.sendHeader),status=positions(recorded.statusHeader),legacy=recorded.legacySentCol?positions('Sent At'):[0];
+ // Accept historical checkbox aliases only with matching existing protections.
+ if(!send.length&&found&&!recorded.legacySentCol&&[SEA.sendHeader,'ส่งอีเมล Discord'].includes(recorded.sendHeader)&&[SEA.sendHeader,'ส่งอีเมล Discord'].includes(at(found.sendCol)))send.push(found.sendCol);
+ if(send.length!==1||status.length!==1||legacy.length!==1||send[0]===status[0])throw Error(sh.getName()+' · ไม่พบคู่คอลัมน์เดิมที่ระบุได้เพียงชุดเดียว ห้ามสร้างคอลัมน์ใหม่หรือทิ้งประวัติ');
+ const pair={sendCol:send[0],statusCol:status[0],legacySentCol:legacy[0],relocated:true};
+ if(found&&(found.sendCol!==pair.sendCol||found.statusCol!==pair.statusCol||Number(found.legacySentCol||0)!==pair.legacySentCol))throw Error(sh.getName()+' · พบคอลัมน์ระบบขัดแย้งกัน');
+ const ps=sh.getProtections(SpreadsheetApp.ProtectionType.RANGE);
+ const anchored=(key,col,row)=>{const matches=ps.filter(p=>p.getDescription()===SEA.prefix+sh.getSheetId()+':'+key);if(matches.length!==1)return false;const r=matches[0].getRange();return r.getColumn()===col&&r.getNumColumns()===1&&r.getRow()===row};
+ if(!anchored('approval',pair.sendCol,2)||!anchored('status',pair.statusCol,1))throw Error(sh.getName()+' · พบหัวข้อที่ย้าย แต่ช่วงป้องกันเดิมไม่ตรง (ส่ง '+pair.sendCol+', สถานะ '+pair.statusCol+') กรุณาตรวจประวัติและ Protected ranges ก่อนเชื่อมต่อ');
+ return pair;
+}
 function managerConnect(req){
  const actor=admin_();return locked_(()=>{
   if(!req||!['auto','manual'].includes(req.kind)||!req.headers)throw Error('Invalid setup request.');
@@ -30,10 +52,16 @@ function managerConnect(req){
   if(!good(n)||!good(e)||n===e||req.headers[n-1]!==h[n-1]||req.headers[e-1]!==h[e-1])throw Error('Source headers changed or invalid.');
   if(pkg!==0&&(!good(pkg)||req.headers[pkg-1]!==h[pkg-1]))throw Error('Package header changed or invalid.');
   const extras={};for(const k of ['note','nickname','phone','purchase']){const col=Number(req[k+'Col']||0);if(col&&(!good(col)||req.headers[col-1]!==h[col-1]))throw Error('Invalid optional column: '+k);extras[k+'Col']=col;extras[k+'Header']=col?h[col-1]:'';}
-  const recordKey='DISCORD_MAP:'+id+':'+gid,existingRaw=p.getProperty(recordKey),recorded=existingRaw?JSON.parse(existingRaw):null;
-  const found=findPair_(h);let pair=recorded||found;
-  if(recorded&&(!good(recorded.sendCol)||!good(recorded.statusCol)||h[recorded.sendCol-1]!==recorded.sendHeader||h[recorded.statusCol-1]!==recorded.statusHeader))throw Error('Previously linked columns moved. Review before reconnecting.');
-  if(recorded&&found&&(found.sendCol!==recorded.sendCol||found.statusCol!==recorded.statusCol))throw Error('Conflicting existing columns.');
+  const prior=registeredTab_(id,gid),recordKey='DISCORD_MAP:'+id+':'+gid,existingRaw=p.getProperty(recordKey),recorded=existingRaw?JSON.parse(existingRaw):prior;
+  let pair=mappedPair_(sh,h,recorded);
+  // Both registries must identify the same delivery columns.
+  if(prior&&pair){const previous=mappedPair_(sh,h,prior);if(!previous||previous.sendCol!==pair.sendCol||previous.statusCol!==pair.statusCol||Number(previous.legacySentCol||0)!==Number(pair.legacySentCol||0))throw Error(sh.getName()+' · การจับคู่เดิมขัดแย้งกัน');pair.relocated=!!(pair.relocated||previous.relocated)}
+  if(pair?.relocated){
+   if(prior?.mode==='ON')throw Error(sh.getName()+' · ปิดการส่งแท็บนี้ก่อนบันทึกตำแหน่งคอลัมน์ใหม่');
+   if(queueJobs_().some(j=>j.id===id&&j.gid===gid))throw Error(sh.getName()+' · มีคิวเดิม กรุณาจัดการคิวก่อนเชื่อมต่อ');
+   if(prior&&(h[n-1]!==prior.nameHeader||h[e-1]!==prior.emailHeader||h.filter(v=>v===prior.emailHeader).length!==1||h.filter(v=>v===prior.nameHeader).length!==1))throw Error(sh.getName()+' · เลือกหัวข้อชื่อและอีเมลเดิมเพื่อรักษาประวัติการส่ง');
+   if(req.headers[pair.sendCol-1]!==h[pair.sendCol-1]||req.headers[pair.statusCol-1]!==h[pair.statusCol-1])throw Error('หัวคอลัมน์เปลี่ยนระหว่างเชื่อมต่อ กรุณาตรวจสอบลิงก์ใหม่');
+  }
   if(!pair&&p.getProperty('SPREADSHEET_ID')===id&&p.getProperty('TARGET_SHEET')===sh.getName())throw Error('Legacy source detected but headers no longer match. Review old status columns before connecting.');
   if(req.kind==='manual'){
    const a=Number(req.sendCol),b=Number(req.statusCol);
@@ -47,8 +75,8 @@ function managerConnect(req){
   if(new Set([n,e,pair.sendCol,pair.statusCol]).size!==4||[n,e].includes(pair.legacySentCol))throw Error('Columns overlap.');
   if(pkg&&[n,e,pair.sendCol,pair.statusCol,pair.legacySentCol].includes(pkg))throw Error('Package column overlaps.');
   const used=[n,e,pkg,pair.sendCol,pair.statusCol,pair.legacySentCol,...['note','nickname','phone','purchase'].map(k=>extras[k+'Col'])].filter(Boolean);if(new Set(used).size!==used.length)throw Error('Mapped columns overlap.');
-  const prior=registeredTab_(id,gid);if(prior?.detached&&(n!==prior.nameCol||e!==prior.emailCol||h[e-1]!==prior.emailHeader))throw Error('Reconnect using the original name/email columns to preserve delivery history.');
-  const old=tab_(id,gid),approvers=[...new Set([actor,...String(p.getProperty('APPROVER_EMAILS')||'').split(',').map(x=>x.trim().toLowerCase()).filter(validEmail_)])];
+  if(prior?.detached&&(h[n-1]!==prior.nameHeader||h[e-1]!==prior.emailHeader||h.filter(v=>v===prior.nameHeader).length!==1||h.filter(v=>v===prior.emailHeader).length!==1))throw Error('Reconnect using the original name/email columns to preserve delivery history.');
+  const old=tab_(id,gid),approvers=prior?.approvers?.length?[...prior.approvers]:[...new Set([actor,...String(p.getProperty('APPROVER_EMAILS')||'').split(',').map(x=>x.trim().toLowerCase()).filter(validEmail_)])];
   // Pause before touching spreadsheet or triggers; partial setup remains OFF.
   p.setProperty('MODE','OFF');if(old)saveTab_({...old,mode:'OFF'});
   if(fresh){
@@ -68,7 +96,7 @@ function managerConnect(req){
   c.uid=ensureWorkbookTrigger_(id);
   for(const other of tabs_()){if(other.id===id&&other.gid!==gid&&other.uid!==c.uid)saveTab_({...other,uid:c.uid,mode:'OFF',triggerVersion:412});}
   saveTab_(c);
-  return {created:fresh,legacy:!!c.legacySentCol,mode:c.mode,sendCol:c.sendCol,statusCol:c.statusCol};
+  return {created:fresh,relocated:!!pair.relocated,legacy:!!c.legacySentCol,mode:c.mode,sendCol:c.sendCol,statusCol:c.statusCol};
  });
 }
 /** Filtered searches read only mapped columns, never entire spreadsheet ranges or send the full list to the browser. */
@@ -168,7 +196,7 @@ function filterRows_(rows,f){
  if(f.sort==='recent'){const time=r=>statusCode_(r.status)==='SENT'?(r.status.match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/)||[''])[0]:'';filtered.sort((a,b)=>time(b).localeCompare(time(a))||a.row-b.row)}
  return filtered;
 }
-function publicTab_(c){return {id:c.id,gid:c.gid,sheet:c.sheet,label:tabLabel_(c),workbookName:c.workbookName||'',mode:c.mode,nameCol:c.nameCol,emailCol:c.emailCol,packageCol:c.packageCol||0,noteCol:c.noteCol||0,nicknameCol:c.nicknameCol||0,phoneCol:c.phoneCol||0,purchaseCol:c.purchaseCol||0,sendCol:c.sendCol,statusCol:c.statusCol,legacyUpgrade:!!c.legacyUpgrade,eligibilityCol:c.eligibilityCol||0,allowedStatuses:c.allowedStatuses||[],eligibilityReady:!needsEligibility_(c)||eligibilityReady_(c)}}
+function publicTab_(c){const mappedHeaders=Object.fromEntries(['name','email','eligibility','package','note','nickname','phone','purchase','send','status'].map(k=>[k+'Col',c[k+'Header']||'']));return {mappedHeaders,id:c.id,gid:c.gid,sheet:c.sheet,label:tabLabel_(c),workbookName:c.workbookName||'',mode:c.mode,nameCol:c.nameCol,emailCol:c.emailCol,packageCol:c.packageCol||0,noteCol:c.noteCol||0,nicknameCol:c.nicknameCol||0,phoneCol:c.phoneCol||0,purchaseCol:c.purchaseCol||0,sendCol:c.sendCol,statusCol:c.statusCol,legacyUpgrade:!!c.legacyUpgrade,eligibilityCol:c.eligibilityCol||0,allowedStatuses:c.allowedStatuses||[],eligibilityReady:!needsEligibility_(c)||eligibilityReady_(c)}}
 // Keep the full preview in the private browser, not in server cache. Revalidate its file/config revision.
 function perfEditor_(options){
  let revision=null;
