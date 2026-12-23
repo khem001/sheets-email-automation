@@ -31,6 +31,7 @@ let serial=0,rev=1,reads=0,jobs=[],audit=[],metadataUnavailable=false,previews=0
 const Utilities={getUuid:()=>String(++serial),newBlob:s=>({getBytes:()=>s}),gzip:b=>({getBytes:()=>zlib.gzipSync(Buffer.from(b.getBytes()))}),ungzip:b=>({getDataAsString:()=>zlib.gunzipSync(Buffer.from(b.getBytes())).toString('utf8')}),base64Encode:b=>Buffer.from(b).toString('base64'),base64Decode:s=>Buffer.from(s,'base64')};
 const CacheService={getUserCache:()=>cache},DriveApp={getFileById:()=>({getLastUpdated:()=>{if(metadataUnavailable)throw Error('metadata');return new Date(rev)}})},SpreadsheetApp={openById:()=>({})},SEA={mail:'mail'};
 const c={id:'A',gid:7,sheet:'07',mode:'ON'},tabKey_=c=>c.id+':'+c.gid,admin_=()=>{},registeredTabs_=()=>[c],tabLabel_=c=>c.sheet,sha256Mail_=s=>s,source_=()=>({}),readDeadline_=()=>Infinity,checkReadTime_=()=>{},validEmail_=s=>!!s.includes('@'),emailKey_=s=>s.toLowerCase(),retryable_=s=>!s,archivedOther_=()=>false,retryAudits_=()=>audit,queueJobs_=()=>jobs,queueActive_=()=>null,queueKey_=(c,row)=>tabKey_(c)+':'+row;
+const props_=()=>({getProperties:()=>({})});
 const privateMailConfig_=()=>({storage:'drive',id:'A'}),managerEditorState_=()=>({message:{subject:'test'},previewHtml:'preview '+(++previews)});
 function publicTab_(c){return c}
 function recipientIndex_(){reads++;return {rows:live.map(r=>({...r})),packages:[]}}
