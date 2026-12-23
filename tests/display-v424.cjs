@@ -22,9 +22,9 @@ assert.deepEqual(seen,[1,2,3,undefined]);assert.equal(result.rows.length,1);asse
 `)(assert);
 (async()=>{
 await new Function('assert',client+String.raw`
+let clock=100,calls=0;const Date={now:()=>clock};
+const call=()=>Promise.resolve({items:[{name:'Row'}],serial:++calls}),quietCall=call;
 return (async()=>{
- let clock=100,calls=0;const Date={now:()=>clock};
- const call=()=>Promise.resolve({items:[{name:'Row'}],serial:++calls}),quietCall=call;
  const f={tab:'all',q:''};
  const p=readViewState(false,'recipients',0,f,{}),q=readViewState(true,'recipients',0,f,{});assert.equal(p,q);
  const first=await p;first.items[0].name='mutated';
