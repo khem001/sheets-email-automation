@@ -1,4 +1,4 @@
-/** SBR Email Automation V4.22 — safe column relocation and accurate version display. */
+/** SBR Email Automation V4.23 — execution-local prepared MIME and shared display reads. */
 const SEA=Object.freeze({handler:'handleApprovalEdit',sendHeader:'ส่งอีเมลอัตโนมัติ',statusHeader:'สถานะการส่ง',config:'DISCORD_CONFIG_V3',mail:'DISCORD_MESSAGE_V3',prefix:'DISCORD_V3:',modes:['OFF','ON']});
 function props_(){return PropertiesService.getScriptProperties()}
 // The web deployment is explicitly MYSELF / USER_DEPLOYING.
@@ -159,6 +159,13 @@ function message_(){
  const m=JSON.parse(raw);if(!m.subject||!m.body||/[\r\n]/.test(m.subject))throw Error('Invalid email.');return m;
 }
 function compose_(m){if(m.privateHtml)return composePrivate_(m);const subject=fixedMailText_(m.subject).trim(),body=fixedMailText_(m.body+(m.signature?'\n\n'+m.signature:''));if(!subject||/[\r\n]/.test(subject)||!body.trim())throw Error('Invalid email.');return {subject,body}}
+// Only reuse an already validated, execution-local Drive template. The live
+// Drive revision/hash checks in message_ still run for every approved recipient.
+function queueCompose_(m){
+ if(!queueWorkerContext_||!m.privateHtml||queueMailCache_?.mail!==m)return compose_(m);
+ if(queuePreparedMail_?.mail===m)return queuePreparedMail_.msg;
+ const msg=compose_(m);queuePreparedMail_={mail:m,msg,body:null,subject:null};return msg;
+}
 function eventActor_(e){try{return String(e.user?e.user.getEmail():'').toLowerCase()}catch(_){return ''}}
 function eventMatches_(e,c){return !!(c&&c.uid&&e&&e.range&&e.source&&String(e.triggerUid)===String(c.uid)&&e.source.getId()===c.id&&e.range.getSheet().getSheetId()===c.gid&&e.range.getNumRows()===1&&e.range.getNumColumns()===1&&e.range.getColumn()===c.sendCol&&e.range.getRow()>1&&((e.value==='TRUE'&&e.oldValue!=='TRUE')||(e.value==='FALSE'&&e.oldValue==='TRUE')))}
 function handleApprovalEdit(e){
@@ -202,7 +209,7 @@ function sendApprovedRow_(sh,c,row,actor,expected){
  const email=before.email.trim();
  if(!validEmail_(email))return fail('INVALID_RECIPIENT');
  const gate=gmailGate_();if(gate)return fail(gate);
- let m,msg,raw,t=Date.now();try{m=message_();msg=compose_(m);}catch(e){gmailDiagnostic_('prepare',e);return fail('INVALID_TEMPLATE')}finally{queueTiming_('prepare',t)}
+ let m,msg,raw,t=Date.now();try{m=message_();msg=queueCompose_(m);}catch(e){gmailDiagnostic_('prepare',e);return fail('INVALID_TEMPLATE')}finally{queueTiming_('prepare',t)}
  t=Date.now();try{if(duplicateDelivery_(c,row,email))return fail('DUPLICATE_DELIVERY')}catch(_){return fail('DUPLICATE_CHECK_FAILED')}finally{queueTiming_('duplicate-check',t)}
  // Skip MIME assembly for duplicate recipients; still validate the template before checking evidence.
  t=Date.now();try{raw=gmailRaw_(msg,email,admin_())}catch(e){gmailDiagnostic_('mime-prepare',e);return fail('INVALID_TEMPLATE')}finally{queueTiming_('mime-prepare',t)}
@@ -271,9 +278,7 @@ function mimeAsset_(blob,cid){
  return encodedAsset;
 }
 function safeRfcId_(value){return typeof value==='string'&&/^<[^<>\s@]+@[^<>\s@]+>$/.test(value)&&value.length<500}
-function gmailRaw_(msg,email,sender,parentId){
- if(!validEmail_(email)||!validEmail_(sender)||/[^\x21-\x7e]/.test(email+sender))throw Error('Invalid mail address for Gmail.');
- if(parentId&&!safeRfcId_(parentId))throw Error('Invalid parent Message-ID.');
+function gmailBody_(msg){
  let body=mimeText_('text/plain',msg.body);
  if(msg.htmlBody){
   let html=mimeText_('text/html',msg.htmlBody);
@@ -281,7 +286,17 @@ function gmailRaw_(msg,email,sender,parentId){
   body=mimeMulti_('alternative',[body,html]);
  }
  if((msg.attachments||[]).length)body=mimeMulti_('mixed',[body,...msg.attachments.map(blob=>mimeAsset_(blob,''))]);
- const raw='From: '+sender+'\r\nTo: '+email+'\r\nSubject: '+mimeWords_((parentId?'Re: ':'')+msg.subject)+'\r\nMIME-Version: 1.0\r\n'+(parentId?'In-Reply-To: '+parentId+'\r\nReferences: '+parentId+'\r\n':'')+body+'\r\n';
+ return body;
+}
+function gmailRaw_(msg,email,sender,parentId){
+ if(!validEmail_(email)||!validEmail_(sender)||/[^\x21-\x7e]/.test(email+sender))throw Error('Invalid mail address for Gmail.');
+ if(parentId&&!safeRfcId_(parentId))throw Error('Invalid parent Message-ID.');
+ // Reuse only recipient-independent MIME. Addresses and reply headers are
+ // always assembled anew. No persisted content or cached delivery decisions.
+ const prepared=queueWorkerContext_&&!parentId&&queuePreparedMail_?.msg===msg&&queueMailCache_?.mail===queuePreparedMail_.mail?queuePreparedMail_:null;
+ const body=prepared?(prepared.body??(prepared.body=gmailBody_(msg))):gmailBody_(msg);
+ const subject=prepared?(prepared.subject??(prepared.subject=mimeWords_(msg.subject))):mimeWords_((parentId?'Re: ':'')+msg.subject);
+ const raw='From: '+sender+'\r\nTo: '+email+'\r\nSubject: '+subject+'\r\nMIME-Version: 1.0\r\n'+(parentId?'In-Reply-To: '+parentId+'\r\nReferences: '+parentId+'\r\n':'')+body+'\r\n';
  // MIME output is ASCII (encoded subject/text/assets and validated addresses).
  // Large mail uses the same RFC822 media upload as before, without whole-message
  // Base64URL encode/decode. Small mail and legacy callers retain the JSON path.
@@ -436,7 +451,7 @@ const QUEUE_PREFIX='SBR_Q414:',QUEUE_ACTIVE='SBR_Q414_ACTIVE',QUEUE_TIMER='SBR_Q
 const QUEUE_MAX=100,QUEUE_LEASE_MS=7*60000,QUEUE_JOB_MAX=2400;
 let queueWorkerContext_=false;
 // Execution-local only: never persist recipient content or assets in shared cache.
-let queueMimeAssets_=null,queueMailCache_=null,queueBooks_=null;
+let queueMimeAssets_=null,queueMailCache_=null,queueBooks_=null,queuePreparedMail_=null;
 const QUEUE_BATCH_MAX=8,QUEUE_BATCH_SOFT_MS=180000;
 function queueBatchContinue_(started,completed,lastMs){
  return completed<QUEUE_BATCH_MAX&&Date.now()-started+Math.max(30000,lastMs*2)<QUEUE_BATCH_SOFT_MS;
@@ -639,7 +654,7 @@ function drainEmailQueue_(e,immediate){
  const started=Date.now();admin_();
  let j=queueLock_(()=>queueClaim_(e,immediate));if(!j)return {processed:0};
  let completed=0;
- queueWorkerContext_=true;queueMimeAssets_=new WeakMap();queueMailCache_=null;queueBooks_=new Map();
+ queueWorkerContext_=true;queueMimeAssets_=new WeakMap();queueMailCache_=null;queueBooks_=new Map();queuePreparedMail_=null;
  try{
   while(j){
    const jobStart=Date.now();let ok=false;
@@ -655,7 +670,7 @@ function drainEmailQueue_(e,immediate){
    const lastMs=Date.now()-jobStart;queueTiming_('job-total',jobStart);completed++;
    j=queueLock_(()=>queueFinish_(j,ok&&queueBatchContinue_(started,completed,lastMs)));
   }
- }finally{queueWorkerContext_=false;queueMimeAssets_=null;queueMailCache_=null;queueBooks_=null}
+ }finally{queueWorkerContext_=false;queueMimeAssets_=null;queueMailCache_=null;queueBooks_=null;queuePreparedMail_=null}
  return {processed:completed};
 }
 function managerWakeQueue(){

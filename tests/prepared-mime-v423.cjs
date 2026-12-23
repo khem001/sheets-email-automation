@@ -1,0 +1,28 @@
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const code=fs.readFileSync('src/Code.gs','utf8'),back=fs.readFileSync('src/ManagerBackend.gs','utf8');
+new Function('assert','Buffer',code+String.raw`
+let seq=0,bodyBuilds=0,composes=0,assetReads=0;
+const Utilities={getUuid:()=>String(++seq),newBlob:(v,type,name)=>({type,name,bytes:Buffer.from(v),getBytes(){return this.bytes}}),base64Encode:v=>Buffer.from(v).toString('base64'),base64EncodeWebSafe:v=>Buffer.from(v).toString('base64url')};
+const blob={getContentType:()=> 'application/pdf',getName:()=> 'guide.pdf',getBytes:()=>{assetReads++;return Buffer.alloc(3200000,65)}};
+composePrivate_=m=>{composes++;return {subject:m.subject,body:m.body,htmlBody:m.htmlBody,attachments:[blob]}};
+const build=gmailBody_;gmailBody_=m=>{bodyBuilds++;return build(m)};
+const a={privateHtml:true,subject:'First',body:'First body',htmlBody:'<p>First body</p>'};
+queueWorkerContext_=true;queueMimeAssets_=new WeakMap();queueMailCache_={mail:a};
+const m1=queueCompose_(a),first=gmailRaw_(m1,'a@example.invalid','owner@example.invalid');
+const m2=queueCompose_(a),second=gmailRaw_(m2,'b@example.invalid','owner@example.invalid');
+assert.equal(m1,m2);assert.equal(composes,1);assert.equal(bodyBuilds,1);assert.equal(assetReads,1);
+const f=first.mediaBlob.bytes.toString(),s=second.mediaBlob.bytes.toString();
+assert.equal(s,f.replace('To: a@example.invalid','To: b@example.invalid'));
+assert.ok(!s.includes('a@example.invalid'));assert.ok(!s.includes('In-Reply-To:'));
+assert.throws(()=>gmailRaw_(m2,'invalid','owner@example.invalid'));
+const b={...a,subject:'New subject',body:'Changed',htmlBody:'<p>Changed</p>'};queueMailCache_={mail:b};
+const third=gmailRaw_(queueCompose_(b),'c@example.invalid','owner@example.invalid');
+assert.equal(composes,2);assert.equal(bodyBuilds,2);assert.notEqual(third.mediaBlob.bytes.toString(),s);
+const reply=gmailRaw_({subject:'New subject',body:'Reply',htmlBody:'<p>Reply</p>'},'c@example.invalid','owner@example.invalid','<parent@example.invalid>');
+assert.ok(Buffer.from(reply,'base64url').toString().includes('In-Reply-To: <parent@example.invalid>'));
+assert.equal(bodyBuilds,3);
+queueWorkerContext_=false;queueMailCache_=null;
+assert.notEqual(queueCompose_(b),queueCompose_(b));assert.equal(composes,4);
+`)(assert,Buffer);
+assert.ok(back.includes('registeredTabs_(properties)'));assert.ok(back.includes('retryAudits_(properties)'));
+console.log('V4.23 prepared MIME reuse, recipient isolation, template invalidation and shared display reads passed.');

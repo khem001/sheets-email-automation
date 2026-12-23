@@ -1,5 +1,5 @@
 /** Private Discord email console. All public endpoints authenticate the installer. */
-function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.22 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
+function doGet(e){if(e&&e.parameter&&e.parameter.health==='1')return HtmlService.createHtmlOutput('<!DOCTYPE html><html><body>SBR V4.23 OK</body></html>').setTitle('SBR Health');return HtmlService.createHtmlOutputFromFile('Manager').setTitle('SBR Email Automation')}
 function sheetId_(url){const m=String(url).trim().match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)(?:\/|$)/);if(!m)throw Error('Use a Google Sheets link.');return m[1]}
 function getSheet_(id,gid){const ss=SpreadsheetApp.openById(id),sh=ss.getSheets().find(s=>s.getSheetId()===Number(gid));if(!sh)throw Error('Sheet not found.');return sh}
 function headers_(sh){return sh.getLastColumn()?sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(x=>x.trim()):[]}
@@ -211,13 +211,13 @@ function perfEditor_(options){
 }
 function managerState(view,offset,filters,options){
  const sender=admin_();if(view==='editor')return perfEditor_(options);
- const registered=registeredTabs_(),tabs=registered.filter(c=>!c.detached),publicTabs=tabs.map(publicTab_);
+ const properties=props_().getProperties(),registered=registeredTabs_(properties),tabs=registered.filter(c=>!c.detached),publicTabs=tabs.map(publicTab_);
  if(view==='settings'||view==='sheets')return {connected:!!tabs.length,tabs:publicTabs,detached:registered.filter(c=>c.detached).map(publicTab_),connection:publicTabs[0]||null,mode:'OFF',...(view==='settings'?{readiness:readiness_(tabs)}: {})};
  if(!tabs.length)return {connected:false,tabs:[],...(view==='dashboard'?{usage:gmailUsage_(),sender}: {})};
  if(!['dashboard','recipients'].includes(view))throw Error('Unknown view.');
  const target=String(filters?.tab??'all'),selected=target==='all'?tabs:[selectTab_(tabs,target)].filter(Boolean);
  if(!selected.length)throw Error('Tab selection changed. Choose a configured tab.');
- const cache=perfCache_(),epoch=perfEpoch_(cache,options?.force===true,view),audits=retryAudits_(),key=perfKey_(epoch,view,selected,registered,audits),cached=options?.force===true?null:perfRead_(cache,key);
+ const cache=perfCache_(),epoch=perfEpoch_(cache,options?.force===true,view),audits=retryAudits_(properties),key=perfKey_(epoch,view,selected,registered,audits),cached=options?.force===true?null:perfRead_(cache,key);
  let selectedRows,packages,warnings,summary;
  const f=queryOptions_(filters),deadline=readDeadline_();
  if(cached){selectedRows=cached.selectedRows;packages=new Set(cached.packages);warnings=cached.warnings;summary=cached.summary;}else{
