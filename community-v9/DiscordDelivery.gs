@@ -43,7 +43,8 @@ function DiscordDelivery_(core,d){
         if([403,404].includes(e.status))return persist(receipt.messageId?'REVIEW_REQUIRED':'REJECTED',{reason:'PREFLIGHT_'+e.status});
         if(e.status===429&&typeof e.retryAfter==='number'&&Number.isFinite(e.retryAfter)&&e.retryAfter>0&&e.retryAfter<=86400){
           const nextAt=d.now()+Math.max(1000,Math.ceil(e.retryAfter*1000));d.setThrottle(nextAt);
-          return persist(nextAt>item.when+300000?(receipt.messageId?'REVIEW_REQUIRED':'EXPIRED'):'RETRY_LATER',{reason:'PREFLIGHT_RATE_LIMIT',nextAt});
+          const preflightAttempts=(receipt.preflightAttempts||0)+1;
+          return persist(preflightAttempts>=3||nextAt>item.when+300000?(receipt.messageId?'REVIEW_REQUIRED':'EXPIRED'):'RETRY_LATER',{reason:'PREFLIGHT_RATE_LIMIT',nextAt,preflightAttempts});
         }
         return persist('REVIEW_REQUIRED',{reason:'PREFLIGHT_FAILED'});
       }
@@ -66,7 +67,7 @@ function DiscordDelivery_(core,d){
         if(!result||!Number.isInteger(result.status))return persist('REVIEW_REQUIRED',{reason:'INVALID_RESPONSE'});
         const s=result.status;
         if(s>=200&&s<300){
-          if(!snow(result.id)||result.channelId!==channelId||result.authorId!==config.botId)return persist('REVIEW_REQUIRED',{reason:'RECEIPT_NOT_VERIFIED'});
+          if(!snow(result.id)||result.channelId!==channelId||result.authorId!==config.botId||(phase==='message'&&prepared.image&&result.attachmentCount!==1)||(phase==='poll'&&result.hasPoll!==true))return persist('REVIEW_REQUIRED',{reason:'RECEIPT_NOT_VERIFIED'});
           persist(phase==='poll'||!prepared.poll?'SENT':'PARTIAL',{[field]:result.id,reason:null,nextAt:0});
           continue;
         }
@@ -112,7 +113,7 @@ function discordDeliveryService_(){
     let retryAfter=typeof body.retry_after==='number'?body.retry_after:null;
     if(retryKey&&Number.isFinite(Number(headers[retryKey])))retryAfter=Math.max(retryAfter||0,Number(headers[retryKey]));
     if(method==='get'){if(status!==200){const error=new Error('CHANNEL_PREFLIGHT_FAILED');error.status=status;error.retryAfter=retryAfter;throw error;}return body;}
-    return {status,id:body.id,channelId:body.channel_id,authorId:body.author&&body.author.id,retryAfter};
+    return {status,id:body.id,channelId:body.channel_id,authorId:body.author&&body.author.id,retryAfter,attachmentCount:Array.isArray(body.attachments)?body.attachments.length:0,hasPoll:!!body.poll};
   }
   return DiscordDelivery_(core,{
     lock:fn=>{const l=LockService.getScriptLock();if(!l.tryLock(5000))return {state:'BUSY'};try{return fn();}finally{l.releaseLock();}},
