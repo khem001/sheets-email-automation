@@ -114,3 +114,20 @@ function discordSchedulerWakeV9_(e){
     discordSchedulerLock_(()=>{p.setProperty('DISCORD_SCHEDULER_ERROR','SCHEDULER_REVIEW_REQUIRED');p.setProperty('DISCORD_ENABLED','false');discordSchedulerTimer_().reconcile(null);});
   }
 }
+
+/** Sheet-edit filter. Do not rescan on edits unrelated to the calendar source columns. */
+function DiscordCalendarEditRelevant_(event,workbookId,monthName){
+  return !!event&&event.workbookId===workbookId&&event.tab===monthName&&
+    Number.isInteger(event.firstColumn)&&Number.isInteger(event.lastColumn)&&
+    event.firstColumn<=26&&event.lastColumn>=24;
+}
+function discordSchedulerEditV9_(e){
+  if(!e||!e.source||!e.range)return;
+  const p=PropertiesService.getScriptProperties();
+  if(p.getProperty('DISCORD_ENABLED')!=='true')return;
+  const workbookId=p.getProperty('DISCORD_SHEET_ID'),now=Date.now(),sheet=e.range.getSheet();
+  let monthName;
+  try{monthName=CommunityDiscordCore().findTab([sheet.getName()],now);}catch(_){return;}
+  if(!DiscordCalendarEditRelevant_({workbookId:e.source.getId(),tab:sheet.getName(),firstColumn:e.range.getColumn(),lastColumn:e.range.getLastColumn()},workbookId,monthName))return;
+  discordSchedulerReplanV9_();
+}
