@@ -65,8 +65,14 @@ function installCommunityUiV9_(){
       row(body,'Discord Bot / ห้อง',s.configured?(s.botName||'Bot')+' · '+Object.keys(s.channels).length+'/4 ห้อง':'ยังไม่เชื่อมต่อ',btn('จัดการ',botModal),'discord');
       row(body,'Apps Script Trigger',s.trigger.ready?'มี Trigger · '+date(s.trigger.nextAt):'ยังไม่พร้อม',null,'script');
     }else{
-      row(body,'โพสต์อัตโนมัติ',s.enabled?'เปิดอยู่':'ปิดอยู่',null);
-      body.append(make('p','community-note muted','การเปิดระบบอัตโนมัติยังไม่พร้อมใช้งานในชุดทดสอบนี้'));
+      const activation=actionBtn(s.enabled?'ปิดโพสต์อัตโนมัติ':'เปิดโพสต์อัตโนมัติ',async()=>{
+        const next=!s.enabled;
+        if(!await ask(next?'เปิดโพสต์อัตโนมัติ':'หยุดโพสต์อัตโนมัติ',next?'ระบบจะตรวจสิทธิ์ Bot และปฏิทิน แล้วติดตั้ง Trigger สำหรับโพสต์ที่เปิดไว้ รวมถึงรายการที่เพิ่งถึงเวลาไม่เกิน 5 นาที ยืนยัน Server และห้องที่ตั้งค่าแล้ว?':'หยุดการโพสต์และถอดเฉพาะ Trigger Discord โดยรักษา Email และประวัติไว้?'))return;
+        await call('communityDiscordSetEnabled',next,true);toast(next?'เปิดการโพสต์แล้ว':'หยุดการโพสต์แล้ว');await refreshDc();
+      },s.enabled?'danger':'');
+      activation.disabled=!s.enabled&&(!s.configured||!s.sheetId||Object.keys(s.channels).length!==4);
+      row(body,'โพสต์อัตโนมัติ',s.enabled?'เปิดอยู่':'ปิดอยู่',activation);
+      if(s.schedulerError)body.append(make('p','community-note muted','ระบบต้องตรวจสอบ Trigger หรือข้อมูลปฏิทินก่อนเปิดอีกครั้ง'));
       row(body,'โพล',s.poll.hours+' ชั่วโมง · '+(s.poll.multiselect?'หลายคำตอบ':'คำตอบเดียว'),btn('จัดการ',pollModal));
     }
   }
