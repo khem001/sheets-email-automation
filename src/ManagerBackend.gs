@@ -373,8 +373,8 @@ function managerCleanTriggers(){
 function workbookTriggers_(id){
  return ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()===SEA.handler&&t.getTriggerSourceId()===id&&t.getEventType()===ScriptApp.EventType.ON_EDIT);
 }
-function ensureWorkbookTrigger_(id,replace=false){
- const ts=workbookTriggers_(id),one=(!replace&&ts[0])||ScriptApp.newTrigger(SEA.handler).forSpreadsheet(id).onEdit().create(),uid=one.getUniqueId();
+function ensureWorkbookTrigger_(id,replace=false,preferredUid=''){
+ const ts=workbookTriggers_(id),one=(!replace&&(ts.find(t=>t.getUniqueId()===preferredUid)||ts[0]))||ScriptApp.newTrigger(SEA.handler).forSpreadsheet(id).onEdit().create(),uid=one.getUniqueId();
  ts.filter(t=>t.getUniqueId()!==uid).forEach(t=>ScriptApp.deleteTrigger(t));return uid;
 }
 function triggerReady_(c){
@@ -431,9 +431,37 @@ function managerRestoreTrigger(id,replace=false){
   for(const c of tabs)saveTab_({...c,mode:'OFF'});
   for(const c of tabs)source_(c);
   const ids=new Map();
-  for(const c of tabs)if(!ids.has(c.id))ids.set(c.id,ensureWorkbookTrigger_(c.id,replace===true));
+  for(const c of tabs)if(!ids.has(c.id))ids.set(c.id,ensureWorkbookTrigger_(c.id,replace===true,c.uid||''));
   for(const c of tabs)saveTab_({...c,mode:'OFF',uid:ids.get(c.id),triggerVersion:412});
   return true;
+ });
+}
+
+// V9 upgrade check: keep healthy registered Email triggers and tab modes unchanged.
+// Explicitly disconnected workbooks are not silently reconnected.
+// Repair of an inconsistent registration pauses affected tabs, as in legacy restore.
+function managerReconcileEmailTriggers(){
+ admin_();return locked_(()=>{
+  const groups=new Map(),managed=managedTriggers_(),results=[];
+  for(const c of tabs_()){if(!groups.has(c.id))groups.set(c.id,[]);groups.get(c.id).push(c);}
+  for(const [id,group] of groups){
+   const own=managed.filter(t=>t.getTriggerSourceId()===id);
+   const registered=group.filter(c=>!!c.uid);
+   if(!registered.length){results.push({id,state:'DISCONNECTED'});continue;}
+   // Do not automatically attach tabs that were explicitly disconnected.
+   if(registered.length!==group.length){results.push({id,state:'REVIEW_REQUIRED'});continue;}
+   const uids=new Set(registered.map(c=>c.uid));
+   if(uids.size!==1){results.push({id,state:'REVIEW_REQUIRED'});continue;}
+   const uid=registered[0].uid;
+   if(own.length===1&&own[0].getUniqueId()===uid){results.push({id,state:'READY'});continue;}
+   // Validate every affected mapping before changes. Existing send queue lock applies.
+   for(const c of group)source_(c);
+   for(const c of group)saveTab_({...c,mode:'OFF'});
+   const next=ensureWorkbookTrigger_(id,false,uid);
+   for(const c of group)saveTab_({...c,mode:'OFF',uid:next,triggerVersion:412});
+   results.push({id,state:'REPAIRED_OFF'});
+  }
+  return {workbooks:results};
  });
 }
 
@@ -567,7 +595,7 @@ function managerImportMigration(raw,confirmed){
   migrationIdle_();const backup=migrationParse_(raw),p=props_(),prior=migrationStatus_(),all=p.getProperties();
   if(prior&&(prior.hash!==backup.hash||prior.phase!=='importing'))throw Error('Complete the existing migration first.');
   // Fresh destination, or an exact retry of an interrupted import. Never replace a live registration.
-  if(!prior&&(registeredTabs_().length||retryAudits_().length||Object.keys(all).some(k=>k.startsWith('DISCORD_MAP:'))))throw Error('Import into a new Apps Script project without existing connections or history.');
+  if(!prior&&(registeredTabs_().length||retryAudits_().length||Object.keys(all).some(k=>k.startsWith('DISCORD_MAP:')||k.startsWith('DISCORD_')||k.startsWith('DC_'))))throw Error('Import into a new Apps Script project without existing connections or history.');
   migrationVerify_(backup);
   const writes={};
   for(const {mapping:m} of backup.tabs){
