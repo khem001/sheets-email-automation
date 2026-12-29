@@ -1,0 +1,18 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),cp=require('node:child_process');
+const {build}=require('./build-community-v9.cjs');
+const root=path.resolve(__dirname,'..');
+const commit=cp.execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
+if(!/^[a-f0-9]{40}$/.test(commit)||process.env.GITHUB_SHA!==commit||process.env.GITHUB_ACTIONS!=='true'||!/^\d+$/.test(process.env.GITHUB_RUN_ID||''))throw Error('Package must be built on the checked-out Actions commit');
+if(cp.execFileSync('git',['status','--porcelain','--untracked-files=no'],{cwd:root,encoding:'utf8'}).trim())throw Error('Tracked sources changed during CI');
+const source=build(),out=path.join(root,'build','community-v9-qa');
+const names=['Code.gs','ManagerBackend.gs','PrivateMail.gs','SheetsSetup.gs','Manager.html','appsscript.json','DiscordCore.gs','DiscordSettings.gs','DiscordCalendar.gs','DiscordDelivery.gs','DiscordScheduler.gs','CommunityBridge.gs','DiscordAutomation.gs'].sort();
+if(JSON.stringify(fs.readdirSync(source).sort())!==JSON.stringify(names))throw Error('Unexpected candidate file list');
+fs.rmSync(out,{recursive:true,force:true});fs.mkdirSync(path.join(out,'apps-script'),{recursive:true});
+for(const name of names)fs.copyFileSync(path.join(source,name),path.join(out,'apps-script',name));
+fs.copyFileSync(path.join(root,'community-v9','INSTALL-QA-TH.md'),path.join(out,'INSTALL-QA-TH.md'));
+fs.writeFileSync(path.join(out,'BUILD.json'),JSON.stringify({version:'V9.2',stage:'QA_CANDIDATE',productionReady:false,commit,runId:process.env.GITHUB_RUN_ID,runAttempt:process.env.GITHUB_RUN_ATTEMPT||'1',testedWith:'fixture regressions and Chromium; no live service verification'},null,2)+'\n');
+const files=['BUILD.json','INSTALL-QA-TH.md',...names.map(n=>'apps-script/'+n)].sort();
+const sums=files.map(n=>crypto.createHash('sha256').update(fs.readFileSync(path.join(out,n))).digest('hex')+'  '+n).join('\n')+'\n';
+fs.writeFileSync(path.join(out,'SHA256SUMS.txt'),sums);
+console.log('QA package prepared: '+files.length+' verified-input files; '+commit);
