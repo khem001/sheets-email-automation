@@ -53,8 +53,8 @@ function installCommunityUiV9_(){
     const connect=actionBtn('เชื่อม Bot',async()=>{const value=pass.value.trim();pass.value='';const result=await call('discordConnectBot',value);selected={};changed=true;dcSettings={...dcSettings,...result};fillServers(result.servers||[]);status.textContent='เชื่อม Bot แล้ว · ยังไม่เปิดโพสต์';for(const s of Object.values(selects))s.replaceChildren(new Option('เลือกห้อง',''));});
     const discover=actionBtn('โหลด Server / ห้อง',async()=>{const list=await call('discordListServers');fillServers(list);if(guild.value)await rooms();});
     guild.onchange=()=>{selected={};for(const s of Object.values(selects))s.replaceChildren(new Option('เลือกห้อง',''));run(discover,rooms);};
-    const save=actionBtn('บันทึกห้อง',async()=>{const map=Object.fromEntries(Object.entries(selects).map(([k,s])=>[k,s.value]));if(!guild.value||Object.values(map).some(x=>!x)||new Set(Object.values(map)).size!==4)throw Error('เลือก 4 ห้องที่ไม่ซ้ำกัน');await call('discordSaveRooms',guild.value,map);d.close();toast('บันทึกห้องแล้ว · ยังไม่เปิดโพสต์');await refreshDc();});
-    const disconnect=actionBtn('ยกเลิกการเชื่อมต่อ',async()=>{if(!await ask('ยกเลิก Bot','หยุดการโพสต์และลบ Token ที่บันทึกไว้?'))return;await call('discordDisconnectBot');d.close();toast('ยกเลิกการเชื่อมต่อแล้ว');await refreshDc();},'danger');
+    const save=actionBtn('บันทึกห้อง',async()=>{const map=Object.fromEntries(Object.entries(selects).map(([k,s])=>[k,s.value]));if(!guild.value||Object.values(map).some(x=>!x)||new Set(Object.values(map)).size!==4)throw Error('เลือก 4 ห้องที่ไม่ซ้ำกัน');await call('discordSaveRooms',guild.value,map);changed=false;d.close();toast('บันทึกห้องแล้ว · ยังไม่เปิดโพสต์');await refreshDc();});
+    const disconnect=actionBtn('ยกเลิกการเชื่อมต่อ',async()=>{if(!await ask('ยกเลิก Bot','หยุดการโพสต์และลบ Token ที่บันทึกไว้?'))return;await call('discordDisconnectBot');changed=false;d.close();toast('ยกเลิกการเชื่อมต่อแล้ว');await refreshDc();},'danger');
     body.append(attach(make('div','actions'),connect,discover,save,disconnect));d.addEventListener('close',()=>{pass.value='';if(changed&&active==='dcSettings')refreshDc();},{once:true});}
   function pollModal(){const body=make('div'),hours=field(body,'ระยะเวลา (ชั่วโมง)',make('input')),multi=make('input');hours.type='number';hours.min='1';hours.max='168';hours.step='1';hours.value=dcSettings?.poll.hours||24;multi.type='checkbox';multi.checked=!!dcSettings?.poll.multiselect;field(body,'เลือกหลายคำตอบ ',multi);
     const d=dialog('โพล',body);body.append(actionBtn('บันทึก',async()=>{await call('communityDiscordSetPoll',Number(hours.value),multi.checked);d.close();toast('บันทึกค่าโพลแล้ว');await refreshDc();}));}
@@ -101,7 +101,6 @@ function installCommunityUiV9_(){
     }catch(e){if(seq===dcSeq&&active===view){sections[view].replaceChildren(make('p','muted','โหลดข้อมูลไม่สำเร็จ'));err(e);}}finally{if(seq===dcSeq||active!==view)panel.removeAttribute('aria-busy');}
   };
   show=function(k){
-    if(dcBusy||working)return;
     if(!k.startsWith('dc')){originalShow(k);nav();return;}
     clearTimeout(searchTimer);token++;active=k;document.querySelectorAll('.page').forEach(p=>p.hidden=p.id!==k);$('title').textContent=roots[k];$('subtitle').textContent='Discord';nav();load();window.scrollTo(0,0);
   };
