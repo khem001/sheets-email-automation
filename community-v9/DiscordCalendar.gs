@@ -127,8 +127,13 @@ function discordSetPostEnabled(key,enabled){
     if(raw){const receipt=JSON.parse(raw);if(receipt.messageId||receipt.pollId||['SENT','SENDING','REVIEW_REQUIRED','PARTIAL'].includes(receipt.state))throw Error('โพสต์นี้มีหลักฐานการส่งแล้วหรืออยู่ระหว่างตรวจสอบ');}
     const k=discordCalendarOptOutKey_(key);
     if(enabled)p.deleteProperty(k);else p.setProperty(k,'1');
-    return {key,enabled};
   }finally{l.releaseLock();}
+  // Disabling is already enforced by the live dispatch gate. Enabling may advance the next wake.
+  if(enabled&&PropertiesService.getScriptProperties().getProperty('DISCORD_ENABLED')==='true'){
+    try{discordSchedulerReplanV9_();}
+    catch(e){discordAutomationFailClosed_('REPLAN_REQUIRED');return {key,enabled,postingPaused:true};}
+  }
+  return {key,enabled};
 }
 
 /** Preview cache is advisory only: scheduling and dispatch never consume it. */
