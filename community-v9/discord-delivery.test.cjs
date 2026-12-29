@@ -43,4 +43,23 @@ test('preflight 401 disables automation',()=>{const f=fixture();f.channelError=O
 test('preflight failure does not loop',()=>{const f=fixture();f.channelError=new Error('timeout');assert.equal(f.run().state,'REVIEW_REQUIRED');f.run();assert.equal(f.checks,1);assert.equal(f.sends.length,0);});
 test('missing attachment receipt requires review',()=>{const f=fixture(1);f.responses=[{...f.good(),attachmentCount:0}];assert.equal(f.run().state,'REVIEW_REQUIRED');f.run();assert.equal(f.sends.length,1);});
 test('missing poll receipt preserves first message',()=>{const f=fixture();f.responses=[f.good(),{...f.good(5),hasPoll:false}];assert.equal(f.run().state,'REVIEW_REQUIRED');assert.equal(f.record.messageId,id(4));f.run();assert.equal(f.sends.length,2);});
+
+const readLinks=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'DiscordDelivery.gs'),'utf8')+'\nDiscordDelivery_; discordReadDocLinks_;');
+test('Docs adapter joins consecutive rich runs of same URL without losing line breaks',()=>{
+ const t='Learn now\nHello',u='https://example.com/course';
+ const out=readLinks({getText:()=>t,editAsText:()=>({getText:()=>t,getTextAttributeIndices:()=>[0,5,9,10],getLinkUrl:i=>i<9?u:null})});
+ assert.equal(out.text,t);assert.equal(out.linkRuns.length,1);assert.equal(out.linkRuns[0].start,0);assert.equal(out.linkRuns[0].end,9);assert.equal(out.linkRuns[0].url,u);
+});
+test('Docs adapter rejects unsafe offset mismatch',()=>{
+ assert.throws(()=>readLinks({getText:()=> 'a\nb',editAsText:()=>({getText:()=> 'ab',getTextAttributeIndices:()=>[0],getLinkUrl:()=> 'https://example.com'})}),/DOC_LINK_OFFSET_MISMATCH/);
+});
+test('Docs adapter preserves plain source text',()=>{
+ const t='Hello\n😀';const out=readLinks({getText:()=>t,editAsText:()=>({getText:()=>t,getTextAttributeIndices:()=>[0],getLinkUrl:()=>null})});
+ assert.equal(out.text,t);assert.equal(out.linkRuns.length,0);
+});
+test('delivery forwards suppression flag and attached image',()=>{
+ const f=fixture(1);const prep=f.prepare;f.prepare=()=>({...prep(),message:{content:'<https://example.com>',flags:4}});
+ assert.equal(f.run().state,'SENT');assert.equal(f.sends[0].b.flags,4);assert.ok(f.sends[0].img);assert.equal(f.sends[0].b.content,'<https://example.com>');
+});
+
 console.log(n+'/'+n+' passed');

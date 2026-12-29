@@ -129,9 +129,9 @@ function discordDeliveryService_(){
     hash:discordDeliveryHash_,
     channel:(c,id)=>call(c,'/channels/'+id,'get'),
     prepare:(item,c)=>{
-      const text=DocumentApp.openById(item.docId).getBody().getText();
+      const source=discordReadDocLinks_(DocumentApp.openById(item.docId).getBody());
       const hours=Number(p.getProperty('DISCORD_POLL_HOURS')||24),multiselect=p.getProperty('DISCORD_POLL_MULTI')==='true';
-      const out=core.payload(item,text,{hours,multiselect});
+      const out=core.payload(item,source.text,{hours,multiselect,linkRuns:source.linkRuns});
       let image=null,imageHash='';
       if(out.imageId){
         const f=DriveApp.getFileById(out.imageId),type=f.getMimeType(),ext={'image/png':'png','image/jpeg':'jpg','image/gif':'gif','image/webp':'webp'}[type];
@@ -150,3 +150,22 @@ function discordDeliveryService_(){
 }
 // Private entry only; never expose as a browser RPC or install a trigger until integration review.
 function discordDispatchDue_(key){return discordDeliveryService_().dispatch(key);}
+
+
+/** Read hyperlink runs without modifying the source Google Doc. */
+function discordReadDocLinks_(body){
+  const text=body.getText(), rich=body.editAsText(), flat=rich.getText(), runs=[];
+  if(flat.length){
+    const starts=rich.getTextAttributeIndices();
+    for(let i=0;i<starts.length;i++){
+      const start=starts[i],end=i+1<starts.length?starts[i+1]:flat.length,url=rich.getLinkUrl(start);
+      if(!url)continue;
+      const last=runs[runs.length-1];
+      if(last&&last.end===start&&last.url===url)last.end=end;
+      else runs.push({start,end,url});
+    }
+  }
+  // Never apply offsets to a different text representation.
+  if(runs.length&&flat!==text)throw Error('DOC_LINK_OFFSET_MISMATCH');
+  return {text,linkRuns:runs};
+}

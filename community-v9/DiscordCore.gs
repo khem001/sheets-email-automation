@@ -37,10 +37,10 @@ function CommunityDiscordCore() {
     });
   }
   function payload(item,content,opts={}){
-    const text=String(content).trim();if(!text||text.length>2000)throw Error('Invalid message length');
-    const mentions=/(^|\s)@everyone(\s|$)/.test(text)?['everyone']:[];
-    const msg={content:text,allowed_mentions:{parse:mentions}};
-    return {message:msg,poll:item.format===2?{poll:poll(text,opts),allowed_mentions:{parse:[]}}:null,imageId:item.imageId};
+    const raw=String(content), text=discordFormatLinks_(raw,opts.linkRuns||[]).trim();if(!text||text.length>2000)throw Error('Invalid message length');
+    const mentions=/(^|\s)@everyone(\s|$)/.test(raw)?['everyone']:[];
+    const msg={content:text,flags:4,allowed_mentions:{parse:mentions}}; // SUPPRESS_EMBEDS
+    return {message:msg,poll:item.format===2?{poll:poll(raw.trim(),opts),allowed_mentions:{parse:[]}}:null,imageId:item.imageId};
   }
   function classify(status,messageId){
     if(status>=200&&status<300&&/^\d+$/.test(String(messageId||'')))return 'SENT';
@@ -49,4 +49,42 @@ function CommunityDiscordCore() {
     return 'REVIEW_REQUIRED';
   }
   return {monthAt,findTab,row,poll,plan,payload,classify};
+}
+
+
+/** Preserve explicit Discord markup; wrap only unambiguous bare HTTP(S) tokens.
+ * The message flag suppresses previews even for ambiguous URLs left verbatim.
+ */
+function discordFormatLinks_(source,runs){
+  const protectedParts=/\x60{3}[\s\S]*?(?:\x60{3}|$)|\x60[^\x60\r\n]*\x60|<https?:\/\/[^\s<>]+>|\[(?:\\.|[^\]\\\r\n])+\]\((?:<https?:\/\/[^\s<>]+>|https?:\/\/(?:[^\s()<>]+|\([^()\s]*\))+)\)/gi;
+  const parts=text=>Array.from(text.matchAll(new RegExp(protectedParts.source,'gi')),m=>[m.index,m.index+m[0].length]);
+  const overlaps=(ranges,a,b)=>ranges.some(r=>a<r[1]&&b>r[0]);
+  const safeUrl=url=>/^https?:\/\/[^\s<>"\\\x60]+$/i.test(url);
+  let text=String(source);
+  const protectedRanges=parts(text);
+  for(const run of (runs||[]).slice().sort((a,b)=>b.start-a.start)){
+    const {start,end,url}=run;
+    if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end<=start||end>source.length)throw Error('INVALID_LINK_RUN');
+    if(typeof url!=='string'||!safeUrl(url))continue; // Preserve non-web link text, never invent a target.
+    if(overlaps(protectedRanges,start,end))continue;
+    const label=text.slice(start,end);
+    if(label.trim()===url)continue; // Bare URL pass handles this without duplicating it.
+    const replacement=label.split(/(\r?\n)/).map(line=>{
+      if(/^\s*$/.test(line))return line;
+      const m=line.match(/^(\s*)(.*?)(\s*)$/);
+      const escaped=m[2].replace(/([\\\[\]])/g,'\\$1');
+      // For an ambiguous destination keep its exact URL instead of breaking Markdown.
+      const linked=/[()]/.test(url)?m[2]+' <'+url+'>':'['+escaped+']('+url+')';
+      return m[1]+linked+m[3];
+    }).join('');
+    text=text.slice(0,start)+replacement+text.slice(end);
+  }
+  const spans=parts(text);
+  return text.replace(/https?:\/\/[^\s<>]+/gi,(url,offset)=>{
+    if(overlaps(spans,offset,offset+url.length))return url;
+    // Avoid changing punctuation, markdown delimiters, or uncertain URL boundaries.
+    if(offset>0&&!/\s/.test(text[offset-1]))return url;
+    if(!safeUrl(url)||/[\[\]{}*|]/.test(url)||/[.,;:!?)}'"]$/.test(url))return url;
+    return '<'+url+'>';
+  });
 }

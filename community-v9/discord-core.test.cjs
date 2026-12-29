@@ -8,6 +8,19 @@ const now=Date.parse('2027-01-02T06:13:00Z');
 const r={day:'2',docTitle:'2 / Activity / 13:15 / Topic',docId:'doc_1',imageId:'img_1'};
 const i=c.row(r,now);
 const cases=[
+
+['suppresses embeds in every room',()=>{for(const channel of ['WELCOME','GENERAL','ACTIVITY','AISNAP'])assert.equal(c.payload({...i,channel,format:3},'Hello').message.flags,4);}],
+['bare URL wrapped once',()=>assert.equal(c.payload({...i,format:3},'เรียนต่อ https://example.com/course?a=1&b=2').message.content,'เรียนต่อ <https://example.com/course?a=1&b=2>')],
+['already wrapped URL unchanged',()=>assert.equal(c.payload({...i,format:3},'<https://example.com/course>').message.content,'<https://example.com/course>')],
+['masked link unchanged',()=>assert.equal(c.payload({...i,format:3},'[เรียนต่อ](https://example.com/course)').message.content,'[เรียนต่อ](https://example.com/course)')],
+['existing rich Markdown not nested',()=>{const t='[เรียนต่อ](https://example.com/course)';assert.equal(c.payload({...i,format:3},t,{linkRuns:[{start:1,end:9,url:'https://example.com/course'}]}).message.content,t);}],
+['Google Docs named hyperlink preserved',()=>{const t='เรียนต่อ\nสวัสดี';assert.equal(c.payload({...i,format:3},t,{linkRuns:[{start:0,end:8,url:'https://example.com/course'}]}).message.content,'[เรียนต่อ](https://example.com/course)\nสวัสดี');}],
+['plain URL with same link attribute no nesting',()=>{const t='https://example.com/course';assert.equal(c.payload({...i,format:3},t,{linkRuns:[{start:0,end:t.length,url:t}]}).message.content,'<'+t+'>');}],
+['code and punctuation preserved',()=>{const t='\x60https://example.com\x60\nดู (https://example.com/path).';assert.equal(c.payload({...i,format:3},t).message.content,t);}],
+['poll text and options remain source text',()=>{const t='Question\n😀 = One\n😎 = Two';const out=c.payload(i,t,{linkRuns:[{start:0,end:8,url:'https://example.com'}]});assert.equal(out.poll.poll.question.text,'Question');assert.equal(out.poll.poll.answers[0].poll_media.text,'One');assert.equal(out.imageId,i.imageId);assert.equal(out.message.flags,4);}],
+['transformed length validated',()=>assert.throws(()=>c.payload({...i,format:3},'x'.repeat(1999)+' https://example.com')))],
+['formatting idempotent',()=>{const t='https://example.com\n[ชื่อ](https://example.com/a)\n<https://example.com/b>';const first=c.payload({...i,format:3},t).message.content;assert.equal(c.payload({...i,format:3},first).message.content,first);}],
+
 ['January',()=>assert.equal(c.findTab(['Jan Cal+Data 27','Feb Cal+Data 27'],now),'Jan Cal+Data 27')],
 ['Bangkok rollover',()=>assert.equal(c.findTab(['Jan Cal+Data 27','Feb Cal+Data 27'],Date.parse('2027-01-31T17:00:00Z')),'Feb Cal+Data 27')],
 ['missing month',()=>assert.throws(()=>c.findTab([],now))],
