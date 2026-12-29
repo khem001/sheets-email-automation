@@ -38,7 +38,15 @@ function DiscordDelivery_(core,d){
       if(!receipt)receipt={key,signature,channelId,when:item.when,format:item.format,attempts:{message:0,poll:0}};
       if(receipt.channelId!==channelId||!receipt.attempts||typeof receipt.attempts!=='object')throw Error('INVALID_RECEIPT');
       let channel;
-      try{channel=d.channel(config,channelId);}catch(e){return {key,state:'PREFLIGHT_FAILED'};}
+      try{channel=d.channel(config,channelId);}catch(e){
+        if(e.status===401){d.pause();return persist(receipt.messageId?'REVIEW_REQUIRED':'REJECTED',{reason:'PREFLIGHT_401'});}
+        if([403,404].includes(e.status))return persist(receipt.messageId?'REVIEW_REQUIRED':'REJECTED',{reason:'PREFLIGHT_'+e.status});
+        if(e.status===429&&typeof e.retryAfter==='number'&&Number.isFinite(e.retryAfter)&&e.retryAfter>0&&e.retryAfter<=86400){
+          const nextAt=d.now()+Math.max(1000,Math.ceil(e.retryAfter*1000));d.setThrottle(nextAt);
+          return persist(nextAt>item.when+300000?(receipt.messageId?'REVIEW_REQUIRED':'EXPIRED'):'RETRY_LATER',{reason:'PREFLIGHT_RATE_LIMIT',nextAt});
+        }
+        return persist('REVIEW_REQUIRED',{reason:'PREFLIGHT_FAILED'});
+      }
       if(!channel||channel.id!==channelId||channel.guild_id!==config.guildId||![0,5].includes(channel.type))return persist('REJECTED',{reason:'DESTINATION_MISMATCH'});
       const phases=prepared.poll?['message','poll']:['message'];
       for(const phase of phases){
@@ -100,10 +108,10 @@ function discordDeliveryService_(){
     const response=UrlFetchApp.fetch('https://discord.com/api/v10'+path,opts);
     const status=response.getResponseCode();let body={};
     try{body=JSON.parse(response.getContentText())||{};}catch(e){}
-    if(method==='get'){if(status!==200)throw Error('CHANNEL_PREFLIGHT_FAILED');return body;}
     const headers=response.getAllHeaders(),retryKey=Object.keys(headers).find(k=>k.toLowerCase()==='retry-after');
     let retryAfter=typeof body.retry_after==='number'?body.retry_after:null;
     if(retryKey&&Number.isFinite(Number(headers[retryKey])))retryAfter=Math.max(retryAfter||0,Number(headers[retryKey]));
+    if(method==='get'){if(status!==200){const error=new Error('CHANNEL_PREFLIGHT_FAILED');error.status=status;error.retryAfter=retryAfter;throw error;}return body;}
     return {status,id:body.id,channelId:body.channel_id,authorId:body.author&&body.author.id,retryAfter};
   }
   return DiscordDelivery_(core,{
@@ -129,8 +137,7 @@ function discordDeliveryService_(){
         if(!ext||f.getSize()<=0||f.getSize()>8*1024*1024)throw Error('IMAGE_TYPE_OR_SIZE');
         image=f.getBlob().setName('attachment.'+ext);
         const bytes=image.getBytes();if(bytes.length===0||bytes.length>8*1024*1024||image.getContentType()!==type)throw Error('INVALID_IMAGE');
-        const b=bytes.map(x=>(x+256)%256);
-        const sig=b.slice(0,12);
+        const sig=bytes.slice(0,12).map(x=>(x+256)%256);
         const valid=type==='image/png'?sig.slice(0,8).join(',')==='137,80,78,71,13,10,26,10':type==='image/jpeg'?sig[0]===255&&sig[1]===216&&sig[2]===255:type==='image/gif'?['GIF87a','GIF89a'].includes(String.fromCharCode.apply(null,sig.slice(0,6))):String.fromCharCode.apply(null,sig.slice(0,4))==='RIFF'&&String.fromCharCode.apply(null,sig.slice(8,12))==='WEBP';
         if(!valid)throw Error('IMAGE_SIGNATURE_INVALID');
         imageHash=discordDeliveryHash_(bytes);
