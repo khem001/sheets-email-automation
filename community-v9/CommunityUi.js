@@ -40,22 +40,22 @@ function installCommunityUiV9_(){
   function run(button,fn){if(dcBusy||working)return;dcBusy=true;button.disabled=true;clearStatus();Promise.resolve().then(fn).catch(e=>err(e)).finally(()=>{dcBusy=false;if(button.isConnected)button.disabled=false});}
   const actionBtn=(label,fn,cls='')=>{const b=btn(label,()=>run(b,fn),cls);return b;};
   function sheetId(value){const s=value.trim();const m=s.match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]{10,180})(?:[/?#]|$)/);if(m)return m[1];if(/^[A-Za-z0-9_-]{10,180}$/.test(s))return s;throw Error('ลิงก์ Google Sheets ไม่ถูกต้อง');}
-  async function refreshDc(){if(active.startsWith('dc'))await load(true);}
+  async function refreshDc(){if(active.startsWith('dc'))await load(true,true);}
   function sourceModal(){const body=make('div'),input=field(body,'ลิงก์ Google Sheets',make('input'));input.value=dcSettings?.sheetId?'https://docs.google.com/spreadsheets/d/'+dcSettings.sheetId+'/edit':'';
     const d=dialog('Google Sheets',body);body.append(actionBtn('บันทึกการเชื่อมต่อ',async()=>{await call('discordSetCalendarSource',sheetId(input.value));d.close();toast('บันทึกชีตแล้ว · ยังไม่เปิดโพสต์');await refreshDc();}));}
   function botModal(){const body=make('div'),pass=field(body,'Bot Token',make('input'));pass.type='password';pass.autocomplete='off';pass.spellcheck=false;const d=dialog('Discord Bot / ห้อง',body);
     const status=make('p','muted',dcSettings?.configured?'เชื่อม Bot แล้ว · ไม่แสดง Token':'ยังไม่ได้เชื่อม Bot');body.append(status);
     const guild=field(body,'Server',make('select')),selects={};guild.append(new Option('เลือก Server',''));
     for(const [k,name] of Object.entries(roleNames)){selects[k]=field(body,name,make('select'));selects[k].append(new Option('เลือกห้อง',''));}
-    let selected=dcSettings?.channels||{};
+    let selected=dcSettings?.channels||{},changed=false;
     function fillServers(servers){const prior=dcSettings?.guildId||guild.value;guild.replaceChildren(new Option('เลือก Server',''),...servers.map(s=>new Option(s.name,s.id)));guild.value=prior;}
     async function rooms(){const id=guild.value;if(!id)throw Error('เลือก Server ก่อน');const list=await call('discordListRooms',id);if(!d.open||id!==guild.value)return;for(const [k,s] of Object.entries(selects)){s.replaceChildren(new Option('เลือกห้อง',''),...list.map(x=>new Option(x.name,x.id)));s.value=selected[k]||'';}}
-    const connect=actionBtn('เชื่อม Bot',async()=>{const value=pass.value.trim();pass.value='';const result=await call('discordConnectBot',value);selected={};dcSettings={...dcSettings,...result};fillServers(result.servers||[]);status.textContent='เชื่อม Bot แล้ว · ยังไม่เปิดโพสต์';for(const s of Object.values(selects))s.replaceChildren(new Option('เลือกห้อง',''));});
+    const connect=actionBtn('เชื่อม Bot',async()=>{const value=pass.value.trim();pass.value='';const result=await call('discordConnectBot',value);selected={};changed=true;dcSettings={...dcSettings,...result};fillServers(result.servers||[]);status.textContent='เชื่อม Bot แล้ว · ยังไม่เปิดโพสต์';for(const s of Object.values(selects))s.replaceChildren(new Option('เลือกห้อง',''));});
     const discover=actionBtn('โหลด Server / ห้อง',async()=>{const list=await call('discordListServers');fillServers(list);if(guild.value)await rooms();});
     guild.onchange=()=>{selected={};for(const s of Object.values(selects))s.replaceChildren(new Option('เลือกห้อง',''));run(discover,rooms);};
     const save=actionBtn('บันทึกห้อง',async()=>{const map=Object.fromEntries(Object.entries(selects).map(([k,s])=>[k,s.value]));if(!guild.value||Object.values(map).some(x=>!x)||new Set(Object.values(map)).size!==4)throw Error('เลือก 4 ห้องที่ไม่ซ้ำกัน');await call('discordSaveRooms',guild.value,map);d.close();toast('บันทึกห้องแล้ว · ยังไม่เปิดโพสต์');await refreshDc();});
     const disconnect=actionBtn('ยกเลิกการเชื่อมต่อ',async()=>{if(!await ask('ยกเลิก Bot','หยุดการโพสต์และลบ Token ที่บันทึกไว้?'))return;await call('discordDisconnectBot');d.close();toast('ยกเลิกการเชื่อมต่อแล้ว');await refreshDc();},'danger');
-    body.append(attach(make('div','actions'),connect,discover,save,disconnect));d.addEventListener('close',()=>{pass.value='';},{once:true});}
+    body.append(attach(make('div','actions'),connect,discover,save,disconnect));d.addEventListener('close',()=>{pass.value='';if(changed&&active==='dcSettings')refreshDc();},{once:true});}
   function pollModal(){const body=make('div'),hours=field(body,'ระยะเวลา (ชั่วโมง)',make('input')),multi=make('input');hours.type='number';hours.min='1';hours.max='168';hours.step='1';hours.value=dcSettings?.poll.hours||24;multi.type='checkbox';multi.checked=!!dcSettings?.poll.multiselect;field(body,'เลือกหลายคำตอบ ',multi);
     const d=dialog('โพล',body);body.append(actionBtn('บันทึก',async()=>{await call('communityDiscordSetPoll',Number(hours.value),multi.checked);d.close();toast('บันทึกค่าโพลแล้ว');await refreshDc();}));}
   function renderDcSettings(){const body=sections.dcSettings;body.replaceChildren();const tabs=make('div','community-setting-tabs');for(const [key,label] of [['connection','การเชื่อมต่อ'],['posting','การโพสต์']])tabs.append(btn(label,()=>{dcGroup=key;renderDcSettings()},'secondary'+(key===dcGroup?' active':'')));body.append(tabs);
@@ -96,11 +96,12 @@ function installCommunityUiV9_(){
       return task;
     }
     const panel=$(view);panel.setAttribute('aria-busy','true');if(!quiet)clearStatus();
-    try{const data=await call('communityDiscordGetState',view==='dcSettings'?'settings':view==='dcHistory'?'history':'calendar',force===true);if(seq!==dcSeq||active!==view)return;
+    try{const read=quiet?quietCall:call;const data=await read('communityDiscordGetState',view==='dcSettings'?'settings':view==='dcHistory'?'history':'calendar',force===true);if(seq!==dcSeq||active!==view)return;
       if(view==='dcSettings'){dcSettings=data;renderDcSettings();}else if(view==='dcHistory')renderHistory(data);else renderCalendar(view,data);
     }catch(e){if(seq===dcSeq&&active===view){sections[view].replaceChildren(make('p','muted','โหลดข้อมูลไม่สำเร็จ'));err(e);}}finally{if(seq===dcSeq||active!==view)panel.removeAttribute('aria-busy');}
   };
   show=function(k){
+    if(dcBusy||working)return;
     if(!k.startsWith('dc')){originalShow(k);nav();return;}
     clearTimeout(searchTimer);token++;active=k;document.querySelectorAll('.page').forEach(p=>p.hidden=p.id!==k);$('title').textContent=roots[k];$('subtitle').textContent='Discord';nav();load();window.scrollTo(0,0);
   };
@@ -115,7 +116,7 @@ function installCommunityUiV9_(){
     emailDialogs[id]=d;
     const r=make('div','community-row'),main=make('div','community-service'),t=make('div');if(iconName)main.append(logo(iconName));const status=make('span','muted','—');t.append(make('b','',title),status);main.append(t);emailStatus[id]=status;r.append(main,btn('จัดการ',()=>{emailDialog=id;setting=id;article.hidden=false;d.showModal();originalShowSetting(id,true)}));connection.append(r);
   }
-  const triggerRepair=actionBtn('ตรวจและรักษา Trigger เดิม',async()=>{if(!await ask('ตรวจและรักษา Trigger เดิม','เก็บ Trigger ที่ถูกต้องไว้ หากต้องซ่อม จะพักการส่งเฉพาะไฟล์ที่ได้รับผลกระทบ'))return;const r=await call('managerReconcileEmailTriggers');refreshAfterWrite();toast(r.workbooks.some(w=>w.state==='REVIEW_REQUIRED')?'บางรายการต้องตรวจสอบ':'ตรวจ Trigger แล้ว');});
+  const triggerRepair=btn('ตรวจและรักษา Trigger เดิม',()=>action(async()=>{if(!await ask('ตรวจและรักษา Trigger เดิม','เก็บ Trigger ที่ถูกต้องไว้ หากต้องซ่อม จะพักการส่งเฉพาะไฟล์ที่ได้รับผลกระทบ'))return;const r=await call('managerReconcileEmailTriggers');refreshAfterWrite();toast(r.workbooks.some(w=>w.state==='REVIEW_REQUIRED')?'บางรายการต้องตรวจสอบ':'ตรวจ Trigger แล้ว');}));
   $('trigger').append(triggerRepair);
   const connBtn=btn('การเชื่อมต่อ',()=>{emailGroup='connection';showSetting('trigger')});
   const sendBtn=btn('การส่งอีเมล',()=>{emailGroup='sending';showSetting('automation')});settingNav.append(connBtn,sendBtn);
