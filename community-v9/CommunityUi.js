@@ -86,7 +86,7 @@ function installCommunityUiV9_(){
     const view=active,seq=++dcSeq;
     if(!view.startsWith('dc')){
       const task=originalLoad(force,quiet);
-      if(view==='dashboard'){summary.lastElementChild?.removeAttribute('hidden');summary.replaceChildren(make('h2','','Discord'),make('p','muted','กำลังโหลดประวัติ…'));quietCall('communityDiscordGetState','dashboard',force===true).then(data=>{if(seq===dcSeq&&active===view)renderSummary(data)}).catch(()=>{if(seq===dcSeq&&active===view)summary.replaceChildren(make('h2','','Discord'),make('p','muted','อ่านประวัติไม่สำเร็จ'))});}
+      if(view==='dashboard'){summary.replaceChildren(make('h2','','Discord'),make('p','muted','กำลังโหลดประวัติ…'));quietCall('communityDiscordGetState','dashboard',force===true).then(data=>{if(seq===dcSeq&&active===view)renderSummary(data)}).catch(()=>{if(seq===dcSeq&&active===view)summary.replaceChildren(make('h2','','Discord'),make('p','muted','อ่านประวัติไม่สำเร็จ'))});}
       return task;
     }
     const panel=$(view);panel.setAttribute('aria-busy','true');if(!quiet)clearStatus();
@@ -109,7 +109,7 @@ function installCommunityUiV9_(){
     emailDialogs[id]=d;
     const r=make('div','community-row'),main=make('div','community-service'),t=make('div');if(iconName)main.append(logo(iconName));const status=make('span','muted','—');t.append(make('b','',title),status);main.append(t);emailStatus[id]=status;r.append(main,btn('จัดการ',()=>{emailDialog=id;setting=id;article.hidden=false;d.showModal();originalShowSetting(id,true)}));connection.append(r);
   }
-  const triggerRepair=actionBtn('ตรวจและรักษา Trigger เดิม',async()=>{const r=await call('managerReconcileEmailTriggers');refreshAfterWrite();toast(r.workbooks.some(w=>w.state==='REVIEW_REQUIRED')?'บางรายการต้องตรวจสอบ':'ตรวจ Trigger แล้ว');});
+  const triggerRepair=actionBtn('ตรวจและรักษา Trigger เดิม',async()=>{if(!await ask('ตรวจและรักษา Trigger เดิม','เก็บ Trigger ที่ถูกต้องไว้ หากต้องซ่อม จะพักการส่งเฉพาะไฟล์ที่ได้รับผลกระทบ'))return;const r=await call('managerReconcileEmailTriggers');refreshAfterWrite();toast(r.workbooks.some(w=>w.state==='REVIEW_REQUIRED')?'บางรายการต้องตรวจสอบ':'ตรวจ Trigger แล้ว');});
   $('trigger').append(triggerRepair);
   const connBtn=btn('การเชื่อมต่อ',()=>{emailGroup='connection';showSetting('trigger')});
   const sendBtn=btn('การส่งอีเมล',()=>{emailGroup='sending';showSetting('automation')});settingNav.append(connBtn,sendBtn);
