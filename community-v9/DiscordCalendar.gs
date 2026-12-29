@@ -107,11 +107,12 @@ function discordReadCalendar(forceRefresh){
 function discordSetCalendarSource(id){
   discordCalendarOwner_();
   const l=LockService.getScriptLock();if(!l.tryLock(5000))throw Error('ระบบกำลังบันทึก');
+  let data;
   try{
-    const data=discordCalendarReader_().read(id,Date.now());
+    data=discordCalendarReader_().read(id,Date.now());
     PropertiesService.getScriptProperties().setProperties({DISCORD_SHEET_ID:id,DISCORD_ENABLED:'false'});
-    return data;
   }catch(e){throw Error('ไม่สามารถเชื่อมชีตหรืออ่านแท็บเดือนปัจจุบันได้');}finally{l.releaseLock();}
+  discordAutomationCleanupIfOff_();return data;
 }
 function discordSetPostEnabled(key,enabled){
   discordCalendarOwner_();
