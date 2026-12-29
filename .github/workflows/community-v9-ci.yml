@@ -35,3 +35,7 @@ jobs:
       - name: Discord scheduler candidate
         if: ${{ !cancelled() }}
         run: node community-v9/discord-scheduler.test.cjs
+
+      - name: Legacy Email trigger upgrade isolation
+        if: ${{ !cancelled() }}
+        run: node community-v9/email-trigger-upgrade.test.cjs
