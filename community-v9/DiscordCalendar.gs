@@ -27,7 +27,7 @@ function DiscordCalendarReader_(core, deps) {
     return n===undefined?String(c&&c.formattedValue||'').trim():String(n);
   }
   function has(c){return !!(c&&(c.formattedValue||c.hyperlink||(c.chipRuns||[]).length||(c.textFormatRuns||[]).length||c.userEnteredValue));}
-  function read(workbook,now) {
+  function read(workbook,now,options={}) {
     if(typeof workbook!=='string'||!idPattern.test(workbook))throw Error('INVALID_WORKBOOK');
     const metadata=deps.tabs(workbook);
     const tab=core.findTab(metadata.map(t=>t.title),now);
@@ -51,6 +51,7 @@ function DiscordCalendarReader_(core, deps) {
     }
     const items=[];
     for(const r of raw){
+      if(options.key&&workbook+'|'+r.docId!==options.key)continue;
       if(ids.get(r.docId)!==1){errors.push({row:r.row,code:'DUPLICATE_DOC'});continue;}
       try{
         const d=core.monthAt(now), day=Number(r.day);
@@ -76,8 +77,12 @@ function discordCalendarOwner_(){
   const a=Session.getActiveUser().getEmail(),b=Session.getEffectiveUser().getEmail();
   if(!a||!b||a.toLowerCase()!==b.toLowerCase())throw Error('ไม่มีสิทธิ์จัดการ Discord');
 }
-function discordCalendarReader_(){
-  const properties=PropertiesService.getScriptProperties();
+function discordCalendarReader_(options={}){
+  const properties=PropertiesService.getScriptProperties(),snapshot=properties.getProperties();
+  const cache=options.preview?CacheService.getScriptCache():null;
+  const loadTitle=DiscordCalendarTitleLoader_({cache,ttl:120,load:id=>{
+    try{const f=DriveApp.getFileById(id);if(f.getMimeType()!=='application/vnd.google-apps.document')throw Error('INVALID_DOC_TYPE');return f.getName();}catch(e){throw Error('DOC_ACCESS_OR_TYPE_ERROR');}
+  }});
   return DiscordCalendarReader_(CommunityDiscordCore(),{
     tabs:id=>(Sheets.Spreadsheets.get(id,{fields:'sheets(properties(sheetId,title))'}).sheets||[]).map(s=>s.properties),
     cells:(id,tab)=>{
@@ -85,20 +90,18 @@ function discordCalendarReader_(){
       if(!result.sheets||result.sheets.length!==1)throw Error('MONTH_READ_FAILED');
       return result.sheets[0].data||[];
     },
-    docTitle:id=>{
-      try{const f=DriveApp.getFileById(id);if(f.getMimeType()!=='application/vnd.google-apps.document')throw Error('INVALID_DOC_TYPE');return f.getName();}catch(e){throw Error('DOC_ACCESS_OR_TYPE_ERROR');}
-    },
-    enabled:key=>properties.getProperty(discordCalendarOptOutKey_(key))!=='1'
+    docTitle:loadTitle,
+    enabled:key=>snapshot[discordCalendarOptOutKey_(key)]!=='1'
   });
 }
 function discordCalendarOptOutKey_(key){
   return 'DC_OPT_OUT_'+Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,key,Utilities.Charset.UTF_8).map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
 }
-function discordReadCalendar(){
+function discordReadCalendar(forceRefresh){
   discordCalendarOwner_();
   const id=PropertiesService.getScriptProperties().getProperty('DISCORD_SHEET_ID');
   if(!id)throw Error('ยังไม่ได้เชื่อมชีตปฏิทิน');
-  try{return discordCalendarReader_().read(id,Date.now());}catch(e){throw Error('ไม่สามารถอ่านปฏิทินเดือนปัจจุบันได้');}
+  try{return discordCalendarReader_({preview:forceRefresh!==true}).read(id,Date.now());}catch(e){throw Error('ไม่สามารถอ่านปฏิทินเดือนปัจจุบันได้');}
 }
 function discordSetCalendarSource(id){
   discordCalendarOwner_();
@@ -117,10 +120,24 @@ function discordSetPostEnabled(key,enabled){
     const p=PropertiesService.getScriptProperties(), id=p.getProperty('DISCORD_SHEET_ID');
     if(!id)throw Error('ยังไม่ได้เชื่อมชีต');
     // Owner-only opt-out mutation. No Sheets/Drive calls on each checkbox click.
-    // The eventual dispatch adapter must additionally enforce durable SENT/SENDING receipts.
+    // Durable receipt states lock items that may already have been delivered.
     if(typeof key!=='string'||!key.startsWith(id+'|')||! /^[A-Za-z0-9_-]{10,180}$/.test(key.slice(id.length+1)))throw Error('รหัสโพสต์ไม่ถูกต้อง');
+    const raw=p.getProperty(discordDeliveryReceiptKey_(key));
+    if(raw){const receipt=JSON.parse(raw);if(receipt.messageId||receipt.pollId||['SENT','SENDING','REVIEW_REQUIRED','PARTIAL'].includes(receipt.state))throw Error('โพสต์นี้มีหลักฐานการส่งแล้วหรืออยู่ระหว่างตรวจสอบ');}
     const k=discordCalendarOptOutKey_(key);
     if(enabled)p.deleteProperty(k);else p.setProperty(k,'1');
     return {key,enabled};
   }finally{l.releaseLock();}
+}
+
+/** Preview cache is advisory only: scheduling and dispatch never consume it. */
+function DiscordCalendarTitleLoader_(d){
+  return function(id){
+    const key='dc_title_v9:'+id;
+    if(d.cache){try{const value=d.cache.get(key);if(value!==null&&value!==undefined){const parsed=JSON.parse(value);if(typeof parsed==='string'&&parsed.length>0&&parsed.length<=2048)return parsed;}}catch(e){}}
+    const title=d.load(id);
+    if(typeof title!=='string'||!title.trim())throw Error('INVALID_DOC_TITLE');
+    if(d.cache&&title.length<=2048){try{d.cache.put(key,JSON.stringify(title),d.ttl);}catch(e){}}
+    return title;
+  };
 }
