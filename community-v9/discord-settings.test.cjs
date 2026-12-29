@@ -1,0 +1,23 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const factory=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'DiscordSettings.gs'),'utf8')+'\nDiscordSettingsService_;');
+const store=new Map(),p={getProperty:k=>store.get(k)||null,setProperty:(k,v)=>store.set(k,v),setProperties:o=>Object.entries(o).forEach(([k,v])=>store.set(k,v)),deleteProperty:k=>store.delete(k)};
+const ids=['100000000000000001','100000000000000002','100000000000000003','100000000000000004','100000000000000005','100000000000000006'];
+const t='dummy_'.repeat(8), bad='wrong_'.repeat(8);let calls=0,authorized=true,locked=0;
+const req=(token,path)=>{calls++;assert.equal(locked,1);if(token!==t)throw Error('invalid');if(path==='/users/@me')return {id:ids[0],username:'Fixture',bot:true};if(path.includes('/guilds?'))return [{id:ids[1],name:'Fixture'}];if(path==='/guilds/'+ids[1]+'/channels')return ids.slice(2).map((id,i)=>({id,name:'room'+i,type:0})).concat([{id:ids[0],type:2,name:'voice'}]);throw Error('bad path');};
+const s=factory(p,req,fn=>{locked++;try{return fn();}finally{locked--;}},()=>{if(!authorized)throw Error('denied');});
+let n=0;function test(name,fn){fn();n++;console.log('PASS '+name);}
+test('status zero network',()=>{assert.equal(s.status().configured,false);assert.equal(calls,0);});
+test('unauthorized access fails closed',()=>{authorized=false;assert.throws(()=>s.status());assert.throws(()=>s.connect(t));assert.equal(calls,0);authorized=true;});
+test('invalid token format rejected locally',()=>{assert.throws(()=>s.connect('bad'));assert.equal(calls,0);});
+test('connect validates and stores token only server side',()=>{const out=s.connect(t);assert.equal(out.configured,true);assert.equal(out.servers.length,1);assert.equal(store.get('DISCORD_BOT_TOKEN'),t);assert.ok(!JSON.stringify(out).includes(t));assert.equal(out.enabled,false);assert.equal(calls,2);});
+test('status never returns token or calls API',()=>{assert.ok(!JSON.stringify(s.status()).includes(t));assert.equal(calls,2);});
+test('failed rotation preserves old token',()=>{assert.throws(()=>s.connect(bad));assert.equal(store.get('DISCORD_BOT_TOKEN'),t);});
+test('list only text and announcement channels',()=>assert.equal(s.rooms(ids[1]).length,4));
+test('reject bad guild without request',()=>{const before=calls;assert.throws(()=>s.rooms('../'));assert.equal(calls,before);});
+const mapping={WELCOME:ids[2],GENERAL:ids[3],ACTIVITY:ids[4],AISNAP:ids[5]};
+test('reject incomplete mapping',()=>assert.throws(()=>s.save(ids[1],{GENERAL:ids[3]})));
+test('reject voice channel mapping',()=>assert.throws(()=>s.save(ids[1],{...mapping,GENERAL:ids[0]})));
+test('persist valid mapping without enabling posts',()=>{const out=s.save(ids[1],mapping);assert.equal(out.channels.AISNAP,ids[5]);assert.equal(out.enabled,false);assert.ok(!JSON.stringify(out).includes(t));});
+test('disconnect disables and removes credentials',()=>{const before=calls;const out=s.disconnect();assert.equal(out.configured,false);assert.equal(out.enabled,false);assert.equal(store.has('DISCORD_BOT_TOKEN'),false);assert.equal(calls,before);});
+console.log(n+'/'+n+' passed');
