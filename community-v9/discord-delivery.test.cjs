@@ -7,7 +7,7 @@ function fixture(format=2){
  const key='fixture_sheet|fixture_doc',when=1700000000000,botId=id(1),guildId=id(2),channelId=id(3);
  const f={now:when,key,item:{key,when,format,channel:'ACTIVITY',enabled:true},config:{enabled:true,token:'fixture',botId,guildId,channels:{ACTIVITY:channelId}},record:null,sends:[],writes:[],responses:[],throttle:0,source:'v1',loads:0,checks:0,paused:false,lock:true,canSend:true};
  f.prepare=()=>({message:{content:'fixture'},poll:format===2?{poll:{question:{text:'fixture'}}}:null,image:format===3?null:{file:'fixture'},digest:hash(f.source)});
- f.good=(n=4)=>({status:200,id:id(n),channelId,authorId:botId});
+ f.good=(n=4)=>({status:200,id:id(n),channelId,authorId:botId,attachmentCount:1,hasPoll:true});
  const d={lock:fn=>f.lock?fn():{state:'BUSY'},read:()=>f.record&&JSON.parse(JSON.stringify(f.record)),write:(k,r)=>{if(f.failWrite&&f.failWrite(r))throw Error('write failed');f.record=JSON.parse(JSON.stringify(r));f.writes.push(f.record);},now:()=>f.now,config:()=>f.config,throttleUntil:()=>f.throttle,setThrottle:n=>f.throttle=n,resolve:()=>f.item,enabled:()=>f.canSend,hash,prepare:()=>{f.loads++;return f.prepare();},channel:()=>{f.checks++;if(f.channelError)throw f.channelError;return f.channelOverride||{id:channelId,guild_id:guildId,type:0};},pause:()=>{f.paused=true;f.config.enabled=false;},send:(c,ch,b,img)=>{assert.equal(f.record.state,'SENDING');assert.equal(b.enforce_nonce,true);assert.ok(b.nonce.length<=25);f.sends.push({ch,b,img});const r=f.responses.shift();if(r instanceof Error)throw r;return r||f.good(f.sends.length+3);}};
  f.run=()=>factory({},d).dispatch(key);return f;
 }
@@ -41,4 +41,6 @@ test('retry cap bounds requests',()=>{const f=fixture(1);f.responses=Array.from(
 test('preflight 429 cooldown without posting',()=>{const f=fixture();f.channelError=Object.assign(new Error('limited'),{status:429,retryAfter:2});const r=f.run();assert.equal(r.state,'RETRY_LATER');assert.equal(f.throttle,f.now+2000);assert.equal(f.sends.length,0);f.now+=2000;f.channelError=null;assert.equal(f.run().state,'SENT');});
 test('preflight 401 disables automation',()=>{const f=fixture();f.channelError=Object.assign(new Error('unauthorized'),{status:401});assert.equal(f.run().state,'REJECTED');assert.equal(f.paused,true);assert.equal(f.sends.length,0);});
 test('preflight failure does not loop',()=>{const f=fixture();f.channelError=new Error('timeout');assert.equal(f.run().state,'REVIEW_REQUIRED');f.run();assert.equal(f.checks,1);assert.equal(f.sends.length,0);});
+test('missing attachment receipt requires review',()=>{const f=fixture(1);f.responses=[{...f.good(),attachmentCount:0}];assert.equal(f.run().state,'REVIEW_REQUIRED');f.run();assert.equal(f.sends.length,1);});
+test('missing poll receipt preserves first message',()=>{const f=fixture();f.responses=[f.good(),{...f.good(5),hasPoll:false}];assert.equal(f.run().state,'REVIEW_REQUIRED');assert.equal(f.record.messageId,id(4));f.run();assert.equal(f.sends.length,2);});
 console.log(n+'/'+n+' passed');
