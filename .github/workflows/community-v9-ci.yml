@@ -39,3 +39,7 @@ jobs:
       - name: Legacy Email trigger upgrade isolation
         if: ${{ !cancelled() }}
         run: node community-v9/email-trigger-upgrade.test.cjs
+
+      - name: Combined Community UI and Backend package
+        if: ${{ !cancelled() }}
+        run: node community-v9/community-integration.test.cjs
