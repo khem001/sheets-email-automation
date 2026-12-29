@@ -1,0 +1,116 @@
+/** Isolated scheduler candidate; do not install before integration. */
+function DiscordSchedulePlan_(items,receipts,now,active,throttle,prepared){
+  'use strict';
+  if(!active)return {at:null,actions:[]};
+  const terminal=new Set(['SENT','REVIEW_REQUIRED','REJECTED','EXPIRED','CANCELLED']);
+  const counts=new Map();for(const i of items)counts.set(i.key,(counts.get(i.key)||0)+1);
+  const tz=7*3600000,d=new Date(now+tz);
+  const monthEnd=Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1)-tz;
+  let at=monthEnd;const actions=[];
+  for(const i of items){
+    if(!i.enabled||counts.get(i.key)!==1||!Number.isFinite(i.when))continue;
+    const r=receipts[i.key]||{};
+    if(terminal.has(r.state))continue;
+    if(r.state==='SENDING'){actions.push({key:i.key,action:'DISPATCH'});continue;}
+    if(i.when+300000<now){if(r.state==='PARTIAL'||r.state==='RETRY_LATER')actions.push({key:i.key,action:'DISPATCH'});continue;}
+    const due=Math.max(i.when,r.nextAt||0,throttle||0);
+    if(due>i.when+300000){at=Math.min(at,i.when+300001);continue;}
+    if(due<=now){actions.push({key:i.key,action:'DISPATCH'});continue;}
+    const stamp=prepared[i.key];
+    if(now>=i.when-120000&&now<i.when&&stamp!==i.when){actions.push({key:i.key,action:'PREPARE'});at=Math.min(at,due);continue;}
+    at=Math.min(at,now<i.when-120000&&stamp!==i.when?i.when-120000:due);
+  }
+  return {at,actions};
+}
+function DiscordTimerManager_(d){
+  'use strict';
+  const handler='discordSchedulerWakeV9_';
+  function own(){return d.list().filter(t=>t.handler===handler&&t.type==='CLOCK');}
+  function reconcile(at){
+    const old=own(),saved=d.get();
+    if(at===null){
+      for(const t of old)d.remove(t);
+      d.clear();return {active:false};
+    }
+    if(!Number.isFinite(at))throw Error('INVALID_WAKE_TIME');
+    if(saved&&saved.at===at&&old.some(t=>t.id===saved.id)){
+      for(const t of old)if(t.id!==saved.id)d.remove(t);
+      return saved;
+    }
+    const created=d.create(handler,Math.max(at,d.now()+1000));
+    const record={id:created.id,at};
+    try{d.save(record);}catch(e){try{d.remove(created);}catch(_){}throw e;}
+    for(const t of old)if(t.id!==created.id){try{d.remove(t);}catch(_){}}
+    return record;
+  }
+  return {reconcile,own};
+}
+
+function discordSchedulerTimer_(){
+  const p=PropertiesService.getScriptProperties(),key='DISCORD_SCHEDULER_TIMER_V9';
+  return DiscordTimerManager_({
+    now:()=>Date.now(),
+    list:()=>ScriptApp.getProjectTriggers().map(t=>({id:t.getUniqueId(),handler:t.getHandlerFunction(),type:t.getEventType()===ScriptApp.EventType.CLOCK?'CLOCK':'OTHER',native:t})),
+    get:()=>{const s=p.getProperty(key);return s?JSON.parse(s):null;},
+    save:r=>p.setProperty(key,JSON.stringify(r)),
+    clear:()=>p.deleteProperty(key),
+    create:(handler,at)=>{const t=ScriptApp.newTrigger(handler).timeBased().at(new Date(at)).create();return {id:t.getUniqueId(),native:t};},
+    remove:t=>ScriptApp.deleteTrigger(t.native)
+  });
+}
+function discordSchedulerLock_(fn){
+  const l=LockService.getScriptLock();if(!l.tryLock(5000))throw Error('SCHEDULER_BUSY');
+  try{return fn();}finally{l.releaseLock();}
+}
+function discordSchedulerSnapshot_(p,now){
+  const id=p.getProperty('DISCORD_SHEET_ID');if(!id)throw Error('SHEET_NOT_CONFIGURED');
+  const data=discordCalendarReader_().read(id,now),receipts={},prepared={};
+  for(const i of data.items){
+    const r=p.getProperty(discordDeliveryReceiptKey_(i.key));if(r)receipts[i.key]=JSON.parse(r);
+    const stamp=p.getProperty('DC_PREP_'+discordDeliveryHash_(i.key));if(stamp)prepared[i.key]=Number(stamp);
+  }
+  return {data,receipts,prepared};
+}
+// Private candidate entry. No public enable/install RPC until the integration review.
+function discordSchedulerReplanV9_(){
+  return discordSchedulerLock_(()=>{
+    const p=PropertiesService.getScriptProperties(),timer=discordSchedulerTimer_();
+    if(p.getProperty('DISCORD_ENABLED')!=='true')return timer.reconcile(null);
+    const now=Date.now(),s=discordSchedulerSnapshot_(p,now);
+    const plan=DiscordSchedulePlan_(s.data.items,s.receipts,now,true,Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0),s.prepared);
+    return timer.reconcile(plan.actions.length?now:plan.at);
+  });
+}
+function discordSchedulerWakeV9_(e){
+  const p=PropertiesService.getScriptProperties();
+  const claimed=discordSchedulerLock_(()=>{
+    const raw=p.getProperty('DISCORD_SCHEDULER_TIMER_V9'),saved=raw?JSON.parse(raw):null;
+    if(!saved||!e||String(e.triggerUid)!==String(saved.id))return false;
+    const timer=discordSchedulerTimer_();
+    if(p.getProperty('DISCORD_ENABLED')!=='true'){timer.reconcile(null);return false;}
+    // Install a bounded crash-recovery wake before executing work, not a recurring idle poll.
+    timer.reconcile(Date.now()+360000);
+    return true;
+  });
+  if(!claimed)return;
+  try{
+    const now=Date.now(),s=discordSchedulerSnapshot_(p,now);
+    const plan=DiscordSchedulePlan_(s.data.items,s.receipts,now,true,Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0),s.prepared);
+    for(const a of plan.actions){
+      if(p.getProperty('DISCORD_ENABLED')!=='true')break;
+      if(Date.now()-now>180000)break;
+      if(a.action==='PREPARE'){
+        const i=s.data.items.find(x=>x.key===a.key);
+        // Metadata-only preparation: body and image remain deferred until dispatch.
+        if(i&&i.enabled)p.setProperty('DC_PREP_'+discordDeliveryHash_(i.key),String(i.when));
+      }else{
+        const result=discordDispatchDue_(a.key);
+        if(result&&result.state==='BUSY')return; // retain recovery wake; avoid tight retries.
+      }
+    }
+    discordSchedulerReplanV9_();
+  }catch(e){
+    // Fail closed: do not retry indefinitely on an invalid calendar/configuration.
+    discordSchedulerLock_(()=>{p.setProperty('DISCORD_SCHEDULER_ERROR','SCHEDULER_REVIEW_REQUIRED');p.setProperty('DISCORD_ENABLED','false');discordSchedulerTimer_().reconcile(null);});
+  }
+}
