@@ -79,8 +79,9 @@ function discordCalendarOwner_(){
 }
 function discordCalendarReader_(options={}){
   const properties=PropertiesService.getScriptProperties(),snapshot=properties.getProperties();
-  const cache=options.preview?CacheService.getScriptCache():null;
-  const loadTitle=DiscordCalendarTitleLoader_({cache,ttl:120,load:id=>{
+  let cache=null;
+  if(options.preview){try{cache=CacheService.getScriptCache();}catch(e){}}
+  const loadTitle=DiscordCalendarTitleLoader_({cache,refresh:options.refresh===true,ttl:120,load:id=>{
     try{const f=DriveApp.getFileById(id);if(f.getMimeType()!=='application/vnd.google-apps.document')throw Error('INVALID_DOC_TYPE');return f.getName();}catch(e){throw Error('DOC_ACCESS_OR_TYPE_ERROR');}
   }});
   return DiscordCalendarReader_(CommunityDiscordCore(),{
@@ -101,7 +102,7 @@ function discordReadCalendar(forceRefresh){
   discordCalendarOwner_();
   const id=PropertiesService.getScriptProperties().getProperty('DISCORD_SHEET_ID');
   if(!id)throw Error('ยังไม่ได้เชื่อมชีตปฏิทิน');
-  try{return discordCalendarReader_({preview:forceRefresh!==true}).read(id,Date.now());}catch(e){throw Error('ไม่สามารถอ่านปฏิทินเดือนปัจจุบันได้');}
+  try{return discordCalendarReader_({preview:true,refresh:forceRefresh===true}).read(id,Date.now());}catch(e){throw Error('ไม่สามารถอ่านปฏิทินเดือนปัจจุบันได้');}
 }
 function discordSetCalendarSource(id){
   discordCalendarOwner_();
@@ -134,7 +135,7 @@ function discordSetPostEnabled(key,enabled){
 function DiscordCalendarTitleLoader_(d){
   return function(id){
     const key='dc_title_v9:'+id;
-    if(d.cache){try{const value=d.cache.get(key);if(value!==null&&value!==undefined){const parsed=JSON.parse(value);if(typeof parsed==='string'&&parsed.length>0&&parsed.length<=2048)return parsed;}}catch(e){}}
+    if(d.cache&&!d.refresh){try{const value=d.cache.get(key);if(value!==null&&value!==undefined){const parsed=JSON.parse(value);if(typeof parsed==='string'&&parsed.length>0&&parsed.length<=2048)return parsed;}}catch(e){}}
     const title=d.load(id);
     if(typeof title!=='string'||!title.trim())throw Error('INVALID_DOC_TITLE');
     if(d.cache&&title.length<=2048){try{d.cache.put(key,JSON.stringify(title),d.ttl);}catch(e){}}
