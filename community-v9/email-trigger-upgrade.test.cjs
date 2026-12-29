@@ -1,0 +1,21 @@
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const src=['Code.gs','ManagerBackend.gs','PrivateMail.gs','SheetsSetup.gs'].map(n=>fs.readFileSync('src/'+n,'utf8')).join('\n');
+new Function('assert',src+String.raw`
+const store={},p={getProperty:k=>store[k]||null,getProperties:()=>({...store}),setProperty:(k,v)=>{store[k]=v}};
+const Utilities={newBlob:v=>({getBytes:()=>({length:v.length})})};
+props_=()=>p;admin_=()=> 'owner@example.invalid';locked_=f=>f();let validations=0;source_=()=>{validations++};
+const mk=(id,uid,handler=SEA.handler,type='EDIT')=>({getHandlerFunction:()=>handler,getTriggerSourceId:()=>id,getEventType:()=>type,getUniqueId:()=>uid});
+let ts=[mk('A','a'),mk('B','duplicate'),mk('B','b'),mk('A','dc-edit','discordSchedulerEditV9_'),mk(null,'dc-clock','discordSchedulerWakeV9_','CLOCK'),mk(null,'mail-clock','runEmailQueue','CLOCK')],serial=0;
+const ScriptApp={EventType:{ON_EDIT:'EDIT',CLOCK:'CLOCK'},getProjectTriggers:()=>ts.slice(),deleteTrigger:t=>{ts=ts.filter(x=>x!==t)},newTrigger:()=>({forSpreadsheet:id=>({onEdit:()=>({create:()=>{const t=mk(id,'new-'+(++serial));ts.push(t);return t}})})})};
+for(const c of [{id:'A',gid:1,sheet:'A1',uid:'a',mode:'ON'},{id:'B',gid:1,sheet:'B1',uid:'b',mode:'ON'},{id:'C',gid:1,sheet:'C1',uid:'missing',mode:'ON'},{id:'D',gid:1,sheet:'D1',uid:'',mode:'OFF'},{id:'E',gid:1,sheet:'E1',uid:'x',mode:'OFF'},{id:'E',gid:2,sheet:'E2',uid:'y',mode:'OFF'}])saveTab_(c);
+let r=managerReconcileEmailTriggers();assert.equal(r.workbooks.length,5);
+assert.equal(tab_('A',1).mode,'ON');assert.equal(tab_('A',1).uid,'a');
+assert.equal(tab_('B',1).mode,'OFF');assert.equal(tab_('B',1).uid,'b');assert.equal(workbookTriggers_('B').length,1);
+assert.equal(tab_('C',1).mode,'OFF');assert.equal(tab_('C',1).uid,'new-1');
+assert.equal(workbookTriggers_('D').length,0);assert.equal(tab_('D',1).uid,'');
+assert.equal(workbookTriggers_('E').length,0);assert.equal(r.workbooks.find(x=>x.id==='E').state,'REVIEW_REQUIRED');
+assert.equal(validations,2);assert.equal(serial,1);
+for(const id of ['dc-edit','dc-clock','mail-clock'])assert.ok(ts.some(t=>t.getUniqueId()===id));
+const before=JSON.stringify(store),ids=ts.map(t=>t.getUniqueId());r=managerReconcileEmailTriggers();assert.equal(JSON.stringify(store),before);assert.deepEqual(ts.map(t=>t.getUniqueId()),ids);assert.equal(serial,1);assert.equal(validations,2);
+`)(assert);
+console.log('Email trigger reconciliation: healthy, duplicate, missing, disconnected, inconsistent, isolation and idempotence passed.');
