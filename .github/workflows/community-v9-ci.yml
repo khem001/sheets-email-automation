@@ -55,3 +55,17 @@ jobs:
 
       - name: Combined Community browser interactions
         run: node community-v9/community-browser.test.cjs
+
+      - name: Prepare QA package after all tests pass
+        run: |
+          node scripts/package-community-v9-qa.cjs
+          cd build/community-v9-qa
+          sha256sum -c SHA256SUMS.txt
+
+      - name: Upload QA candidate (not production)
+        uses: actions/upload-artifact@v4
+        with:
+          name: SBR-Community-V9.2-QA-${{ github.run_id }}
+          path: build/community-v9-qa/
+          if-no-files-found: error
+          retention-days: 14
