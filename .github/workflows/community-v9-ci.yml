@@ -1,0 +1,21 @@
+name: Community V9 checks
+on:
+  push:
+    branches: [feature/community-modular-v9]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Existing Email regressions
+        run: npm test
+      - name: Discord core candidate
+        if: ${{ !cancelled() }}
+        run: node community-v9/discord-core.test.cjs
