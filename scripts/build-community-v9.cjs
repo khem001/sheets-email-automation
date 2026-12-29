@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'..'),src=path.join(root,'src'),candidate=path.join(root,'community-v9'),out=path.join(root,'build','community-v9');
-const names=['DiscordCore.gs','DiscordSettings.gs','DiscordCalendar.gs','DiscordDelivery.gs','DiscordScheduler.gs','CommunityBridge.gs'];
+const names=['DiscordCore.gs','DiscordSettings.gs','DiscordCalendar.gs','DiscordDelivery.gs','DiscordScheduler.gs','CommunityBridge.gs','DiscordAutomation.gs'];
 function build(){
  fs.rmSync(out,{recursive:true,force:true});fs.mkdirSync(out,{recursive:true});
  // Copy only source files, never local setup files, credentials, or clasp configuration.
