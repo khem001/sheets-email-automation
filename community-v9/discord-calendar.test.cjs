@@ -43,4 +43,5 @@ test('fresh read bypasses stale preview cache',()=>{const f=cacheFixture();loade
 test('cache unavailable falls back to fresh read',()=>{const f=cacheFixture(),bad={get:()=>{throw Error('cache');},put:()=>{throw Error('cache');}};assert.equal(loader({cache:bad,load:f.load,ttl:120})(doc),'old');assert.equal(f.loads,1);});
 test('failed metadata reads are not cached',()=>{const f=cacheFixture();assert.throws(()=>loader({cache:f.cache,load:()=>{throw Error('denied');},ttl:120})(doc));assert.equal(f.values.size,0);});
 test('corrupt cache ignored',()=>{const f=cacheFixture();f.values.set('dc_title_v9:'+doc,'{bad');assert.equal(loader({cache:f.cache,load:f.load,ttl:120})(doc),'old');assert.equal(f.loads,1);});
+test('explicit refresh replaces cached value',()=>{const f=cacheFixture(),l=loader({cache:f.cache,load:f.load,ttl:120});l(doc);f.title='new';assert.equal(loader({cache:f.cache,refresh:true,load:f.load,ttl:120})(doc),'new');assert.equal(l(doc),'new');assert.equal(f.loads,2);});
 console.log(n+'/'+n+' passed');
