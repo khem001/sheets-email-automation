@@ -1,0 +1,41 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+const factory=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'DiscordDelivery.gs'),'utf8')+'\nDiscordDelivery_;');
+const hash=x=>crypto.createHash('sha256').update(x).digest('hex');
+const id=n=>'10000000000000000'+n;
+function fixture(format=2){
+ const key='fixture_sheet|fixture_doc',when=1700000000000,botId=id(1),guildId=id(2),channelId=id(3);
+ const f={now:when,key,item:{key,when,format,channel:'ACTIVITY',enabled:true},config:{enabled:true,token:'fixture',botId,guildId,channels:{ACTIVITY:channelId}},record:null,sends:[],writes:[],responses:[],throttle:0,source:'v1',loads:0,checks:0,paused:false,lock:true,canSend:true};
+ f.prepare=()=>({message:{content:'fixture'},poll:format===2?{poll:{question:{text:'fixture'}}}:null,image:format===3?null:{file:'fixture'},digest:hash(f.source)});
+ f.good=(n=4)=>({status:200,id:id(n),channelId,authorId:botId});
+ const d={lock:fn=>f.lock?fn():{state:'BUSY'},read:()=>f.record&&JSON.parse(JSON.stringify(f.record)),write:(k,r)=>{if(f.failWrite&&f.failWrite(r))throw Error('write failed');f.record=JSON.parse(JSON.stringify(r));f.writes.push(f.record);},now:()=>f.now,config:()=>f.config,throttleUntil:()=>f.throttle,setThrottle:n=>f.throttle=n,resolve:()=>f.item,enabled:()=>f.canSend,hash,prepare:()=>{f.loads++;return f.prepare();},channel:()=>{f.checks++;return f.channelOverride||{id:channelId,guild_id:guildId,type:0};},pause:()=>{f.paused=true;f.config.enabled=false;},send:(c,ch,b,img)=>{assert.equal(f.record.state,'SENDING');assert.equal(b.enforce_nonce,true);assert.ok(b.nonce.length<=25);f.sends.push({ch,b,img});const r=f.responses.shift();if(r instanceof Error)throw r;return r||f.good(f.sends.length+3);}};
+ f.run=()=>factory({},d).dispatch(key);return f;
+}
+let n=0;function test(name,fn){fn();console.log('PASS '+name);n++;}
+test('type 3 only text',()=>{const f=fixture(3);assert.equal(f.run().state,'SENT');assert.equal(f.sends.length,1);assert.equal(f.sends[0].img,null);});
+test('type 1 attaches image',()=>{const f=fixture(1);assert.equal(f.run().state,'SENT');assert.ok(f.sends[0].img);});
+test('type 2 stores both real receipts',()=>{const f=fixture();const r=f.run();assert.equal(r.state,'SENT');assert.equal(r.messageId,id(4));assert.equal(r.pollId,id(5));assert.equal(f.sends.length,2);assert.ok(f.sends[0].img);assert.equal(f.sends[1].img,null);assert.notEqual(f.sends[0].b.nonce,f.sends[1].b.nonce);assert.ok(f.writes.some(r=>r.state==='PARTIAL'));});
+test('sent never posts again',()=>{const f=fixture();f.run();f.run();assert.equal(f.sends.length,2);assert.equal(f.loads,1);});
+test('before due no Docs or Discord call',()=>{const f=fixture();f.now--;assert.equal(f.run().state,'NOT_DUE');assert.equal(f.loads,0);assert.equal(f.checks,0);});
+test('expired no content fetch',()=>{const f=fixture();f.now+=300001;assert.equal(f.run().state,'EXPIRED');assert.equal(f.loads,0);});
+test('global disabled no calls',()=>{const f=fixture();f.config.enabled=false;assert.equal(f.run().state,'DISABLED');assert.equal(f.loads,0);});
+test('unchecked item no calls',()=>{const f=fixture();f.item.enabled=false;assert.equal(f.run().state,'DISABLED_OR_MISSING');assert.equal(f.loads,0);});
+test('opt-out rechecked before send',()=>{const f=fixture();f.canSend=false;assert.equal(f.run().state,'DISABLED');assert.equal(f.sends.length,0);});
+test('wrong guild blocked',()=>{const f=fixture();f.channelOverride={id:id(3),guild_id:id(9),type:0};assert.equal(f.run().state,'REJECTED');assert.equal(f.sends.length,0);});
+test('invalid source no send',()=>{const f=fixture();f.prepare=()=>{throw Error('bad doc');};assert.equal(f.run().state,'REJECTED');assert.equal(f.sends.length,0);});
+test('429 respects delay and only retries poll',()=>{const f=fixture();f.responses=[f.good(),{status:429,retryAfter:2.5}];const r=f.run();assert.equal(r.state,'RETRY_LATER');assert.equal(r.messageId,id(4));assert.equal(r.nextAt,f.now+2500);f.run();assert.equal(f.sends.length,2);f.now+=2500;assert.equal(f.run().state,'SENT');assert.equal(f.sends.length,3);assert.equal(f.sends[1].b.nonce,f.sends[2].b.nonce);});
+test('shared cooldown avoids content and requests',()=>{const f=fixture();f.throttle=f.now+5000;assert.equal(f.run().state,'THROTTLED');assert.equal(f.loads,0);});
+test('rate limit beyond window never retries',()=>{const f=fixture(1);f.responses=[{status:429,retryAfter:400}];assert.equal(f.run().state,'EXPIRED');f.now+=400000;f.run();assert.equal(f.sends.length,1);});
+test('invalid 429 response requires review',()=>{const f=fixture();f.responses=[{status:429}];assert.equal(f.run().state,'REVIEW_REQUIRED');f.run();assert.equal(f.sends.length,1);});
+test('transport uncertainty never resends',()=>{const f=fixture();f.responses=[new Error('timeout')];assert.equal(f.run().state,'REVIEW_REQUIRED');f.run();assert.equal(f.sends.length,1);});
+test('5xx ambiguous outcome never retries',()=>{const f=fixture();f.responses=[{status:503}];assert.equal(f.run().state,'REVIEW_REQUIRED');f.run();assert.equal(f.sends.length,1);});
+test('partial forbidden retains first message',()=>{const f=fixture();f.responses=[f.good(),{status:403}];assert.equal(f.run().state,'REVIEW_REQUIRED');assert.equal(f.record.messageId,id(4));f.run();assert.equal(f.sends.length,2);});
+test('invalid token pauses automation',()=>{const f=fixture();f.responses=[{status:401}];assert.equal(f.run().state,'REJECTED');assert.equal(f.paused,true);});
+test('success without verified receipt blocks retry',()=>{const f=fixture();f.responses=[{status:200,id:id(4),channelId:id(9),authorId:id(1)}];assert.equal(f.run().state,'REVIEW_REQUIRED');f.run();assert.equal(f.sends.length,1);});
+test('crash before receipt save does not resend',()=>{const f=fixture();f.failWrite=r=>r.state==='PARTIAL';assert.throws(()=>f.run());assert.equal(f.record.state,'SENDING');f.failWrite=null;assert.equal(f.run().state,'REVIEW_REQUIRED');assert.equal(f.sends.length,1);});
+test('durable write required before network send',()=>{const f=fixture();f.failWrite=r=>r.state==='SENDING';assert.throws(()=>f.run());assert.equal(f.sends.length,0);});
+test('changed source after partial delivery blocks retry',()=>{const f=fixture();f.responses=[f.good(),{status:429,retryAfter:1}];f.run();f.now+=1000;f.source='v2';assert.equal(f.run().state,'REVIEW_REQUIRED');assert.equal(f.sends.length,2);});
+test('changed channel after partial delivery blocks retry',()=>{const f=fixture();f.responses=[f.good(),{status:429,retryAfter:1}];f.run();f.now+=1000;f.config.channels.ACTIVITY=id(9);assert.equal(f.run().state,'REVIEW_REQUIRED');assert.equal(f.sends.length,2);});
+test('busy lock prevents calls',()=>{const f=fixture();f.lock=false;assert.equal(f.run().state,'BUSY');assert.equal(f.sends.length,0);});
+test('retry cap bounds requests',()=>{const f=fixture(1);f.responses=Array.from({length:3},()=>({status:429,retryAfter:1}));f.run();f.now+=1000;f.run();f.now+=1000;assert.equal(f.run().state,'EXPIRED');f.now+=1000;f.run();assert.equal(f.sends.length,3);});
+console.log(n+'/'+n+' passed');
