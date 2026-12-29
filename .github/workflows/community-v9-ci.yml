@@ -43,3 +43,7 @@ jobs:
       - name: Combined Community UI and Backend package
         if: ${{ !cancelled() }}
         run: node community-v9/community-integration.test.cjs
+
+      - name: Discord automation activation and permission checks
+        if: ${{ !cancelled() }}
+        run: node community-v9/discord-automation.test.cjs
