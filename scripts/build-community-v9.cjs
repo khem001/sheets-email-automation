@@ -3,17 +3,16 @@ const fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'..'),src=path.join(root,'src'),candidate=path.join(root,'community-v9'),out=path.join(root,'build','community-v9');
 const names=['DiscordCore.gs','DiscordSettings.gs','DiscordCalendar.gs','DiscordDelivery.gs','DiscordScheduler.gs','CommunityBridge.gs'];
 function build(){
- fs.mkdirSync(out,{recursive:true});
+ fs.rmSync(out,{recursive:true,force:true});fs.mkdirSync(out,{recursive:true});
  // Copy only source files, never local setup files, credentials, or clasp configuration.
- for(const f of fs.readdirSync(src)){
-  if(!/^[A-Za-z0-9_-]+\.(gs|html)$/.test(f)||!fs.statSync(path.join(src,f)).isFile())continue;
-  if(/^Local|^PrivateSetup|^SetupPayload/i.test(f))throw Error('Private setup source present: remove it before building');
-  fs.copyFileSync(path.join(src,f),path.join(out,f));
- }
+ const legacy=['Code.gs','ManagerBackend.gs','PrivateMail.gs','SheetsSetup.gs','Manager.html'];
+ const extra=fs.readdirSync(src).filter(f=>/\.(gs|html)$/.test(f)&&!legacy.includes(f));
+ if(extra.length)throw Error('Unreviewed source files: '+extra.join(', '));
+ for(const f of legacy)fs.copyFileSync(path.join(src,f),path.join(out,f));
  for(const f of names)fs.copyFileSync(path.join(candidate,f),path.join(out,f));
  const manifest=JSON.parse(fs.readFileSync(path.join(src,'appsscript.json'),'utf8'));
  if(manifest.webapp?.access!=='MYSELF'||manifest.webapp?.executeAs!=='USER_DEPLOYING')throw Error('Private deployment required');
- for(const scope of ['https://www.googleapis.com/auth/script.external_request','https://www.googleapis.com/auth/documents.readonly'])if(!manifest.oauthScopes.includes(scope))manifest.oauthScopes.push(scope);
+ for(const scope of ['https://www.googleapis.com/auth/script.external_request','https://www.googleapis.com/auth/documents'])if(!manifest.oauthScopes.includes(scope))manifest.oauthScopes.push(scope);
  const services=manifest.dependencies.enabledAdvancedServices;
  if(!services.some(x=>x.serviceId==='sheets'))services.push({userSymbol:'Sheets',serviceId:'sheets',version:'v4'});
  fs.writeFileSync(path.join(out,'appsscript.json'),JSON.stringify(manifest,null,2)+'\n');
