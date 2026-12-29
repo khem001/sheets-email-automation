@@ -124,7 +124,7 @@ function DiscordCalendarEditRelevant_(event,workbookId,monthName){
 function discordSchedulerEditV9_(e){
   if(!e||!e.source||!e.range)return;
   const p=PropertiesService.getScriptProperties();
-  if(p.getProperty('DISCORD_ENABLED')!=='true')return;
+  if(p.getProperty('DISCORD_ENABLED')!=='true'||String(e.triggerUid||'')!==p.getProperty('DISCORD_SCHEDULER_EDIT_UID_V9'))return;
   const workbookId=p.getProperty('DISCORD_SHEET_ID'),now=Date.now(),sheet=e.range.getSheet();
   let monthName;
   try{monthName=CommunityDiscordCore().findTab([sheet.getName()],now);}catch(_){return;}
