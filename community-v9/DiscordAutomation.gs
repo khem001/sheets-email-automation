@@ -101,3 +101,19 @@ function communityDiscordSetEnabled(enabled,confirmed){
     setEnabled:v=>{p.setProperty('DISCORD_ENABLED',String(v));if(v)p.deleteProperty('DISCORD_SCHEDULER_ERROR');}
   }).change(enabled,confirmed);
 }
+
+function discordAutomationFailClosed_(reason){
+  return discordSchedulerLock_(()=>{
+    const p=PropertiesService.getScriptProperties();
+    p.setProperty('DISCORD_ENABLED','false');
+    p.setProperty('DISCORD_SCHEDULER_ERROR',reason);
+    try{discordAutomationClearTimers_();}catch(_){}
+  });
+}
+function discordAutomationCleanupIfOff_(){
+  return discordSchedulerLock_(()=>{
+    const p=PropertiesService.getScriptProperties();
+    if(p.getProperty('DISCORD_ENABLED')==='true')return;
+    try{discordAutomationClearTimers_();}catch(_){p.setProperty('DISCORD_SCHEDULER_ERROR','TRIGGER_CLEANUP_REQUIRED');}
+  });
+}
