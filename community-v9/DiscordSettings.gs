@@ -39,8 +39,8 @@ function discordSettingsService_(){
   return DiscordSettingsService_(PropertiesService.getScriptProperties(),request,lock,authorize);
 }
 function discordGetSettings(){return discordSettingsService_().status();}
-function discordConnectBot(token){return discordSettingsService_().connect(token);}
+function discordConnectBot(token){const r=discordSettingsService_().connect(token);discordAutomationCleanupIfOff_();return r;}
 function discordListServers(){return discordSettingsService_().servers();}
 function discordListRooms(guildId){return discordSettingsService_().rooms(guildId);}
-function discordSaveRooms(guildId,map){return discordSettingsService_().save(guildId,map);}
-function discordDisconnectBot(){return discordSettingsService_().disconnect();}
+function discordSaveRooms(guildId,map){const r=discordSettingsService_().save(guildId,map);discordAutomationCleanupIfOff_();return r;}
+function discordDisconnectBot(){const r=discordSettingsService_().disconnect();discordAutomationCleanupIfOff_();return r;}
