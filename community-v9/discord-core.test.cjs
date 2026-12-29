@@ -18,7 +18,7 @@ const cases=[
 ['plain URL with same link attribute no nesting',()=>{const t='https://example.com/course';assert.equal(c.payload({...i,format:3},t,{linkRuns:[{start:0,end:t.length,url:t}]}).message.content,'<'+t+'>');}],
 ['code and punctuation preserved',()=>{const t='\x60https://example.com\x60\nดู (https://example.com/path).';assert.equal(c.payload({...i,format:3},t).message.content,t);}],
 ['poll text and options remain source text',()=>{const t='Question\n😀 = One\n😎 = Two';const out=c.payload(i,t,{linkRuns:[{start:0,end:8,url:'https://example.com'}]});assert.equal(out.poll.poll.question.text,'Question');assert.equal(out.poll.poll.answers[0].poll_media.text,'One');assert.equal(out.imageId,i.imageId);assert.equal(out.message.flags,4);}],
-['transformed length validated',()=>assert.throws(()=>c.payload({...i,format:3},'x'.repeat(1999)+' https://example.com')))],
+['transformed length validated',()=>assert.throws(()=>c.payload({...i,format:3},'x'.repeat(1999)+' https://example.com'))],
 ['formatting idempotent',()=>{const t='https://example.com\n[ชื่อ](https://example.com/a)\n<https://example.com/b>';const first=c.payload({...i,format:3},t).message.content;assert.equal(c.payload({...i,format:3},first).message.content,first);}],
 
 ['January',()=>assert.equal(c.findTab(['Jan Cal+Data 27','Feb Cal+Data 27'],now),'Jan Cal+Data 27')],
