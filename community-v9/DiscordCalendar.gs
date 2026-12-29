@@ -55,7 +55,7 @@ function DiscordCalendarReader_(core, deps) {
       try{
         const d=core.monthAt(now), day=Number(r.day);
         if(!/^\d{1,2}$/.test(r.day)||day<1||day>new Date(Date.UTC(d.year,d.month,0)).getUTCDate())throw Error('INVALID_DAY');
-        // Smart-chip display title is only a preview. The dispatch adapter must recheck the real Drive title before posting.
+        // Use actual Drive metadata, not a potentially stale chip label. Dispatch must recheck the title.
         if(!titleCache.has(r.docId))titleCache.set(r.docId,deps.docTitle(r.docId));
         const docTitle=titleCache.get(r.docId);
         const format=String(docTitle).match(/^\s*([123])\s*\//);
@@ -116,8 +116,9 @@ function discordSetPostEnabled(key,enabled){
   try{
     const p=PropertiesService.getScriptProperties(), id=p.getProperty('DISCORD_SHEET_ID');
     if(!id)throw Error('ยังไม่ได้เชื่อมชีต');
-    const data=discordCalendarReader_().read(id,Date.now());
-    if(!data.items.some(i=>i.key===key))throw Error('ไม่พบโพสต์');
+    // Owner-only opt-out mutation. No Sheets/Drive calls on each checkbox click.
+    // The eventual dispatch adapter must additionally enforce durable SENT/SENDING receipts.
+    if(typeof key!=='string'||!key.startsWith(id+'|')||! /^[A-Za-z0-9_-]{10,180}$/.test(key.slice(id.length+1)))throw Error('รหัสโพสต์ไม่ถูกต้อง');
     const k=discordCalendarOptOutKey_(key);
     if(enabled)p.deleteProperty(k);else p.setProperty(k,'1');
     return {key,enabled};
