@@ -1,0 +1,41 @@
+<!-- Candidate fragment for Apps Script HtmlService. Not yet wired into Manager.html. -->
+<section id="discord-bot-settings">
+  <p id="discord-bot-state" role="status"></p>
+  <label for="discord-bot-token">Discord Bot Token</label>
+  <input id="discord-bot-token" type="password" autocomplete="off" spellcheck="false">
+  <button type="button" id="discord-bot-connect">เชื่อมต่อ / เปลี่ยน Token</button>
+  <button type="button" id="discord-bot-disconnect">ยกเลิกการเชื่อมต่อ</button>
+  <button type="button" id="discord-bot-servers">เลือก Server</button>
+  <label for="discord-guild">Server</label>
+  <select id="discord-guild"><option value="">เลือก Server</option></select>
+  <div id="discord-channel-map"></div>
+  <button type="button" id="discord-room-save">บันทึกห้อง</button>
+  <p id="discord-bot-feedback" aria-live="polite"></p>
+</section>
+<script>
+(function(){
+  'use strict';
+  const root=document.getElementById('discord-bot-settings');
+  const el=id=>root.querySelector('#'+id);
+  const field=el('discord-bot-token'),guild=el('discord-guild'),feedback=el('discord-bot-feedback');
+  const roles={WELCOME:'Welcome',GENERAL:'General',ACTIVITY:'Activity',AISNAP:'AI Snapshot'};
+  const selects={};let state={},busy=false,roomGuild='';
+  Object.keys(roles).forEach(key=>{
+    const label=document.createElement('label');label.textContent=roles[key];
+    const select=document.createElement('select');select.id='discord-room-'+key;label.htmlFor=select.id;
+    el('discord-channel-map').append(label,select);selects[key]=select;
+  });
+  function options(select,items,chosen){select.replaceChildren(new Option('เลือก', ''));items.forEach(i=>select.add(new Option(i.name,i.id)));select.value=chosen||'';}
+  function rpc(name,...args){return new Promise((resolve,reject)=>{google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[name](...args);});}
+  function render(s){state=s;el('discord-bot-state').textContent=s.configured?'เชื่อมต่อ Bot: '+s.botName:'ยังไม่ได้เชื่อมต่อ';}
+  function resetRooms(){roomGuild='';Object.values(selects).forEach(s=>options(s,[]));}
+  async function run(fn){if(busy)return;busy=true;root.querySelectorAll('button,select,input').forEach(e=>e.disabled=true);feedback.textContent='';try{await fn();}catch(e){feedback.textContent='ดำเนินการไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อและสิทธิ์';}finally{busy=false;root.querySelectorAll('button,select,input').forEach(e=>e.disabled=false);}}
+  el('discord-bot-connect').onclick=()=>run(async()=>{let token=field.value.trim();field.value='';if(!token){feedback.textContent='กรอก Bot Token';return;}try{const result=await rpc('discordConnectBot',token);render(result);options(guild,result.servers);resetRooms();feedback.textContent='บันทึก Token แล้ว ระบบโพสต์ยังปิดอยู่';}finally{token='';}});
+  el('discord-bot-servers').onclick=()=>run(async()=>{options(guild,await rpc('discordListServers'),state.guildId);resetRooms();if(guild.value)await loadRooms();});
+  async function loadRooms(){resetRooms();if(!guild.value)return;const rooms=await rpc('discordListRooms',guild.value);Object.keys(roles).forEach(key=>options(selects[key],rooms,guild.value===state.guildId?state.channels[key]:''));roomGuild=guild.value;}
+  guild.onchange=()=>run(loadRooms);
+  el('discord-room-save').onclick=()=>run(async()=>{if(!roomGuild||roomGuild!==guild.value){feedback.textContent='เลือก Server ก่อน';return;}const map=Object.fromEntries(Object.keys(roles).map(key=>[key,selects[key].value]));render(await rpc('discordSaveRooms',guild.value,map));feedback.textContent='บันทึกห้องแล้ว ระบบโพสต์ยังปิดอยู่';});
+  el('discord-bot-disconnect').onclick=()=>{if(!confirm('ยกเลิกการเชื่อมต่อ Bot และหยุดการโพสต์?'))return;run(async()=>{field.value='';render(await rpc('discordDisconnectBot'));options(guild,[]);resetRooms();feedback.textContent='ยกเลิกการเชื่อมต่อแล้ว';});};
+  resetRooms();run(async()=>render(await rpc('discordGetSettings')));
+})();
+</script>
