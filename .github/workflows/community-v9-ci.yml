@@ -23,3 +23,7 @@ jobs:
       - name: Discord credential settings candidate
         if: ${{ !cancelled() }}
         run: node community-v9/discord-settings.test.cjs
+
+      - name: Discord calendar reader candidate
+        if: ${{ !cancelled() }}
+        run: node community-v9/discord-calendar.test.cjs
