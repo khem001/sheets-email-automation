@@ -120,7 +120,7 @@ function discordDeliveryService_(){
     now:()=>Date.now(),
     config,
     enabled:(key,c)=>p.getProperty('DISCORD_ENABLED')==='true'&&p.getProperty('DISCORD_BOT_ID')===c.botId&&p.getProperty('DISCORD_GUILD_ID')===c.guildId&&p.getProperty('DISCORD_SHEET_ID')===c.sheetId&&key.startsWith(c.sheetId+'|')&&p.getProperty(discordCalendarOptOutKey_(key))!=='1',
-    resolve:key=>{const id=p.getProperty('DISCORD_SHEET_ID');if(!id||!key.startsWith(id+'|'))return null;return discordCalendarReader_().read(id,Date.now()).items.find(i=>i.key===key)||null;},
+    resolve:key=>{const id=p.getProperty('DISCORD_SHEET_ID');if(!id||!key.startsWith(id+'|'))return null;return discordCalendarReader_().read(id,Date.now(),{key}).items.find(i=>i.key===key)||null;},
     read:key=>{const raw=p.getProperty(discordDeliveryReceiptKey_(key));return raw?JSON.parse(raw):null;},
     write:(key,r)=>p.setProperty(discordDeliveryReceiptKey_(key),JSON.stringify(r)),
     throttleUntil:()=>Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0),
