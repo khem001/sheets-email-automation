@@ -27,3 +27,7 @@ jobs:
       - name: Discord calendar reader candidate
         if: ${{ !cancelled() }}
         run: node community-v9/discord-calendar.test.cjs
+
+      - name: Discord delivery candidate
+        if: ${{ !cancelled() }}
+        run: node community-v9/discord-delivery.test.cjs
