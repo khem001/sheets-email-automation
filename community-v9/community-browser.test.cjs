@@ -16,7 +16,7 @@ const html=fs.readFileSync(path.join(build(),'Manager.html'),'utf8');
   const clone=x=>JSON.parse(JSON.stringify(x));
   const responses={
    managerState:(view)=>view==='dashboard'?{connected:false,tabs:[],usage:{accepted24h:0,checkedAt:Date.now()}}:view==='recipients'?{tabs:[],items:[],total:0,offset:0,size:50}:view==='editor'?{message:{subject:'Fixture Email',body:'Fixture content'},assets:[],attachments:[]}:{tabs:[],detached:[],readiness:{senderReady:true,account:'owner@example.invalid',tabs:[],queue:{pending:0}}},
-   communityDiscordGetState:(view)=>view==='dashboard'?{configured:true,counts:{sent:1,review:0,other:0}}:view==='settings'?f.settings:view==='history'?{total:1,items:[{state:'SENT',messageId:'323456789012345678',updatedAt:Date.now()}]}:{connected:true,tab:'Fixture calendar',errors:[],items:f.items},
+   communityDiscordGetState:(view)=>view==='dashboard'?{configured:true,counts:{sent:1,review:0,other:0}}:view==='settings'?f.settings:view==='history'?{total:1,items:[{state:'SENT',messageId:'323456789012345678',updatedAt:Date.now()}]}:{connected:!f.disconnected,tab:'Fixture calendar',errors:[],items:f.disconnected?[]:f.items},
    discordSetPostEnabled:(key,enabled)=>{f.items.find(i=>i.key===key).enabled=enabled;return {key,enabled};},
    communityDiscordSetHistorySource:(id)=>{f.settings.historySheetId=id;return {id};},
    communityDiscordSetPoll:(hours,multiselect,reactionHours)=>{f.settings.poll={hours,multiselect};f.settings.reaction={hours:reactionHours};return {...f.settings.poll,reactionHours};},
@@ -36,7 +36,7 @@ const html=fs.readFileSync(path.join(build(),'Manager.html'),'utf8');
   window.google={script:{run:runner()}};
  });
  let n=0;const pass=name=>{console.log('PASS '+name);n++;};
- const nav=k=>page.locator('#nav button[data-page="'+k+'"]');
+ const nav=k=>page.locator('button[data-page="'+k+'"]');
  const visible=async s=>page.locator(s).waitFor({state:'visible'});
  const idle=async s=>page.waitForFunction(sel=>!document.querySelector(sel)?.hasAttribute('aria-busy'),s);
  const row=(section,label)=>page.locator(section+' .community-row').filter({has:page.getByText(label,{exact:true})});
@@ -52,7 +52,7 @@ const html=fs.readFileSync(path.join(build(),'Manager.html'),'utf8');
   await nav('editor').click();await idle('#editor');await page.getByText('Fixture Email',{exact:true}).waitFor();assert.equal(await page.locator('#editDialog').evaluate(d=>d.open),false);pass('Email editor remains closed until requested');
   await nav('settings').click();await idle('#settings');await row('#settings','Apps Script Trigger').getByRole('button',{name:'จัดการ'}).click();await idle('#settings');await dialog().waitFor();assert.ok(await page.locator('#trigger').isVisible());
   await dialog().getByRole('button',{name:'ตรวจและรักษา Trigger เดิม'}).click();await visible('#confirm[open]');await page.locator('#yes').click();await page.waitForFunction(()=>fixture.calls.some(c=>c.name==='managerReconcileEmailTriggers'));await idle('#settings');await page.waitForFunction(()=>!working);await dialog().getByRole('button',{name:'×',exact:true}).click();await idle('#settings');pass('Email trigger dialog and confirmed legacy repair');
-  await nav('discord').click();await idle('#dcCalendar');await page.locator('.community-calendar-grid').waitFor();assert.equal(await nav('editor').count(),0);pass('approved monthly calendar layout');await nav('dcPosts').click();await idle('#dcPosts');await page.getByText('Future topic',{exact:true}).waitFor();
+  await nav('discord').click();await idle('#dcCalendar');await page.locator('.community-calendar-grid').waitFor();assert.equal(await page.locator('#headerAccount').count(),0);assert.equal(await page.locator('#nav button[data-page="dcCalendar"] svg').count(),1);assert.equal(await nav('editor').count(),0);pass('approved monthly calendar layout');await nav('dcPosts').click();await idle('#dcPosts');await page.getByText('Future topic',{exact:true}).waitFor();await page.locator('#dcPosts input[placeholder="ชื่อโพสต์"]').fill('no-match');await page.locator('#dcPosts').getByText('ไม่มีรายการ',{exact:true}).waitFor();await page.locator('#dcPosts').getByRole('button',{name:'ล้างตัวกรอง'}).click();await page.getByText('Future topic',{exact:true}).waitFor();pass('post filters use live read model without extra writes');
   assert.equal(await page.getByRole('checkbox',{name:'เปิดโพสต์ Sent topic'}).isDisabled(),true);pass('Discord calendar locks previously sent posts');
   const box=page.getByRole('checkbox',{name:'เปิดโพสต์ Future topic'});
   await box.click();await page.waitForFunction(()=>fixture.items[0].enabled===false);await page.waitForFunction(()=>!document.querySelector('[aria-label="เปิดโพสต์ Future topic"]').disabled);assert.equal(await box.isChecked(),false);
@@ -66,7 +66,7 @@ const html=fs.readFileSync(path.join(build(),'Manager.html'),'utf8');
   await on().click();await visible('#confirm[open]');await page.locator('#no').click();await page.waitForFunction(()=>!document.querySelector('#dcSettings .community-row button')?.disabled);assert.equal(await count('communityDiscordSetEnabled'),0);pass('cancelled activation never invokes backend');
   await on().click();await page.locator('#yes').click();await page.locator('#dcSettings').getByRole('button',{name:'ปิดโพสต์อัตโนมัติ',exact:true}).waitFor();assert.equal(await count('communityDiscordSetEnabled'),1);
   await page.locator('#dcSettings').getByRole('button',{name:'ปิดโพสต์อัตโนมัติ',exact:true}).click();await page.locator('#yes').click();await on().waitFor();assert.equal(await count('communityDiscordSetEnabled'),2);pass('confirmed activation and pause update status');
-  await page.setViewportSize({width:777,height:1164});await nav('dcCalendar').click();await idle('#dcCalendar');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2),true);pass('tablet portrait has no page-level horizontal overflow');
+  await page.evaluate(()=>fixture.disconnected=true);await nav('dcCalendar').click();await idle('#dcCalendar');await page.getByText('ยังไม่ได้เชื่อมปฏิทิน',{exact:true}).waitFor();assert.ok(await page.locator('.community-day').count()>=28);pass('calendar remains visible before connecting Sheets');await page.evaluate(()=>fixture.disconnected=false);await page.setViewportSize({width:777,height:1164});await nav('dcCalendar').click();await idle('#dcCalendar');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2),true);pass('tablet portrait has no page-level horizontal overflow');
   await page.setViewportSize({width:1164,height:777});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2),true);pass('tablet landscape has no page-level horizontal overflow');
   assert.deepEqual(errors,[]);console.log(n+'/'+n+' browser scenarios passed');
  }catch(e){console.error('Browser errors:',errors);throw e;}finally{await browser.close();}

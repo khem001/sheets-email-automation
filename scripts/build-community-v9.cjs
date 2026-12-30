@@ -2,6 +2,43 @@
 const fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'..'),src=path.join(root,'src'),candidate=path.join(root,'community-v9'),out=path.join(root,'build','community-v9');
 const names=['DiscordCore.gs','DiscordSettings.gs','DiscordCalendar.gs','DiscordDelivery.gs','DiscordScheduler.gs','CommunityBridge.gs','DiscordAutomation.gs'];
+function composeCommunityShell_(html){
+ const rep=(s,a,b)=>{if(s.split(a).length!==2)throw Error('Community shell anchor '+a.slice(0,80));return s.replace(a,()=>b);};
+ html=rep(html,'SBR Email Automation — V4.24','SBR Community Manager — V9.2');
+ html=rep(html,'<div class="brandtext"><b>Email Automation</b><small>V4.24</small></div>','<div class="brandtext"><b>FutureSkill<br>Community Manager</b></div>');
+ html=rep(html,'<nav id="nav"></nav>','<nav id="moduleNav" aria-label="เลือกโมดูล"></nav><div id="moduleDivider" class="community-divider" hidden></div><nav id="nav" aria-label="เมนูของโมดูล"></nav>');
+ html=rep(html,'<div class="version">V4.24</div>','');
+ html=rep(html,'<div class="headmeta" id="subtitle">ภาพรวมการส่งอีเมล</div>','');
+ html=rep(html,'<span class="offline">PRIVATE</span><div class="account"><span class="avatar">G</span><span class="muted" id="headerAccount">Google account</span></div>','');
+ const home=html.match(/<section class="page" id="dashboard">([\s\S]*?)<\/section>/);
+ if(!home)throw Error('Missing Email dashboard components');
+ html=rep(html,home[0],'<section class="page" id="dashboard"><div class="community-home-grid"><section class="dashboard-module" aria-label="Email"><div class="module-head"><span id="emailHomeLogo"></span><h2>Email</h2></div>'+home[1].replace('สถานะการส่ง</h2>','สถานะการส่งอีเมล</h2>')+'</section><section class="dashboard-module" aria-label="Discord"><div class="module-head"><span id="discordHomeLogo"></span><h2>Discord</h2></div><div id="discordSummary"></div></section></div></section>');
+ const legacy=html.match(/<section class="page" id="settings" hidden>[\s\S]*?<\/section><\/div><\/main>/);
+ if(!legacy)throw Error('Missing Email settings');
+ const panels={};for(const id of ['account','sheets','automation','trigger','system']){
+   const match=legacy[0].match(new RegExp('<article class="panel settingpage" id="'+id+'"[^>]*>([\\s\\S]*?)<\\/article>'));
+   if(!match)throw Error('Missing Email panel '+id);
+   let content=match[1].replace(/^<h2>[^<]+<\/h2>/,'');
+   if(id==='system')content=content.replace('<div class="sectionrow"><div><b>เวอร์ชัน</b><span class="muted">V4.24</span></div></div>','');
+   panels[id]=content;
+ }
+ const dialogs=['account','sheets','trigger','system'].map(id=>'<dialog id="emailDialog-'+id+'" class="community-setting-dialog"><div class="dialoghead"><h2>'+({account:'Gmail API',sheets:'Google Sheets',trigger:'Apps Script Trigger',system:'ตั้งค่าขั้นสูง'}[id])+'</h2><button class="secondary" data-email-close="'+id+'" type="button" aria-label="ปิด">×</button></div><div class="dialogbody" id="'+id+'">'+panels[id]+'</div></dialog>').join('');
+ const dc=['dcCalendar','dcPosts','dcHistory','dcSettings'].map(id=>'<section class="page" id="'+id+'" hidden><div id="'+id+'Body"></div></section>').join('');
+ html=rep(html,legacy[0],'<section class="page" id="settings" hidden><div class="settinglayout"><nav class="settingnav" id="settingNav"></nav><div class="settingbody"><article class="panel" id="emailConnection"><h2>การเชื่อมต่อ</h2><div id="emailConnectionRows"></div></article><article class="panel" id="automation" hidden><h2>การส่งอีเมล</h2>'+panels.automation+'</article></div></div></section>'+dc+'</div></main>'+dialogs);
+ const nav=html.match(/for\(const \[k,v\] of Object\.entries\(titles\)\)\{[^\n]+\}/);
+ if(!nav)throw Error('Missing legacy navigation initializer');
+ html=rep(html,nav[0],'');
+ html=html.replace(/const titles=\{[^\n]+\};/,'').replace(/const settings=\{[^;\n]+\};(?=const serviceIcons)/,'');
+ const oldShow=html.match(/function show\(k\)\{[^\n]+\}/),oldSetting=html.match(/function showSetting\(k,reload=true\)\{[^\n]+\}/);
+ if(!oldShow||!oldSetting)throw Error('Missing legacy navigation functions');
+ html=rep(html,oldShow[0],'function show(k){communityUi.show(k)}');
+ html=rep(html,oldSetting[0],'function showSetting(k,reload=true){communityUi.showEmailSetting(k,reload)}');
+ html=rep(html,'async function load(force=false,quiet=false){','async function loadEmailView(force=false,quiet=false){');
+ html=rep(html,"$('headerAccount').textContent=r.account?'Google account':'—';",'');
+ html=rep(html,"$('saveSheet').disabled=!inspected||!headers.length\n}","$('saveSheet').disabled=!inspected||!headers.length;communityUi.renderEmailStatus();\n}");
+ html=html.replace(/\.headright \.account\{[^}]*\}/g,'').replace(/\.offline\{[^}]*\}/g,'').replace(/\.account\{[^}]*\}/g,'').replace(/\.avatar\{[^}]*\}/g,'').replace(/\.headmeta\{[^}]*\}/g,'').replace(/\.version\{[^}]*\}/g,'').replace(/\.settingnav button\[data-setting="automation"\] svg,\.settingnav button\[data-setting="system"\] svg\{[^}]*\}/g,'');
+ return html;
+}
 function build(){
  fs.rmSync(out,{recursive:true,force:true});fs.mkdirSync(out,{recursive:true});
  // Copy only source files, never local setup files, credentials, or clasp configuration.
@@ -21,7 +58,7 @@ function build(){
  const services=manifest.dependencies.enabledAdvancedServices;
  if(!services.some(x=>x.serviceId==='sheets'))services.push({userSymbol:'Sheets',serviceId:'sheets',version:'v4'});
  fs.writeFileSync(path.join(out,'appsscript.json'),JSON.stringify(manifest,null,2)+'\n');
- let html=fs.readFileSync(path.join(src,'Manager.html'),'utf8');
+ let html=composeCommunityShell_(fs.readFileSync(path.join(src,'Manager.html'),'utf8'));
  const marker="show('dashboard');";
  if(html.split(marker).length!==2||!html.endsWith('</script></body></html>\n')&&!html.endsWith('</script></body></html>'))throw Error('Legacy UI startup contract changed');
  html=html.replace(marker,'/* Startup deferred until Community module initialization. */');

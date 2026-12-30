@@ -28,7 +28,7 @@ test('candidate build includes legacy and new files without changing src',()=>{
  assert.ok(manifest.dependencies.enabledAdvancedServices.some(s=>s.serviceId==='sheets'));assert.ok(manifest.oauthScopes.includes('https://www.googleapis.com/auth/documents'));
  for(const id of ['dashboard','recipients','editor','settings','saveEdit','saveHtml','saveSheet','restoreTrigger','wakeQueue','migrationFile'])assert.ok(html.includes('id="'+id+'"'),id);
  for(const rpc of ['managerApprove','managerSaveHtmlTemplate','managerRestoreTrigger','managerReconcileEmailTriggers','communityDiscordGetState','discordSetCalendarSource','discordConnectBot','discordSetPostEnabled'])assert.ok(html.includes(rpc),rpc);
- assert.ok(html.includes('installCommunityUiV9_();'));assert.ok(!html.includes("localStorage.setItem"));
+ assert.ok(html.includes('const communityUi=installCommunityUiV9_();'));assert.ok(!html.includes("localStorage.setItem"));for(const dead of ['id="headerAccount"','>PRIVATE</span>','const originalShow=','originalShowSetting','origRenderSettings','settingpage"'])assert.ok(!html.includes(dead),dead);for(const id of ['moduleNav','moduleDivider','discordSummary','dcCalendarBody','emailDialog-account','emailDialog-trigger'])assert.equal(html.split('id="'+id+'"').length,2,id);
  for(const file of ['Code.gs','PrivateMail.gs','ManagerBackend.gs','SheetsSetup.gs','DiscordCore.gs','DiscordCalendar.gs','DiscordDelivery.gs','DiscordScheduler.gs','CommunityBridge.gs'])assert.ok(fs.existsSync(path.join(out,file)),file);
  // Parse all server files together to detect duplicate lexical declarations and invalid syntax.
  new vm.Script(fs.readdirSync(out).filter(f=>f.endsWith('.gs')).map(f=>fs.readFileSync(path.join(out,f),'utf8')).join('\n'));
