@@ -1,6 +1,7 @@
 /** Isolated scheduler candidate; do not install before integration. */
-function DiscordSchedulePlan_(items,receipts,now,active,throttle,prepared,resultJobs=[]){
+function DiscordSchedulePlan_(items,receipts,now,active,throttle,prepared,resultJobs){
   'use strict';
+  resultJobs=resultJobs||[];
   if(!active)return {at:null,actions:[]};
   const terminal=new Set(['SENT','REVIEW_REQUIRED','REJECTED','EXPIRED','CANCELLED']);
   const counts=new Map();for(const i of items)counts.set(i.key,(counts.get(i.key)||0)+1);
