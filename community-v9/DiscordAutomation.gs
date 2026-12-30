@@ -94,7 +94,7 @@ function communityDiscordSetEnabled(enabled,confirmed){
     config:()=>({enabled:p.getProperty('DISCORD_ENABLED')==='true',sheetId:p.getProperty('DISCORD_SHEET_ID'),token:p.getProperty('DISCORD_BOT_TOKEN'),botId:p.getProperty('DISCORD_BOT_ID'),guildId:p.getProperty('DISCORD_GUILD_ID'),channels:JSON.parse(p.getProperty('DISCORD_CHANNEL_MAP')||'{}')}),
     permissions:discordAutomationPermissionRead_,
     snapshot:now=>discordSchedulerSnapshot_(p,now),
-    plan:(s,now)=>DiscordSchedulePlan_(s.data.items,s.receipts,now,true,Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0),s.prepared),
+    plan:(s,now)=>DiscordSchedulePlan_(s.data.items,s.receipts,now,true,Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0),s.prepared,s.resultJobs),
     installEdit:discordAutomationInstallEdit_,
     installClock:at=>discordSchedulerTimer_().reconcile(at),
     clearTimers:discordAutomationClearTimers_,

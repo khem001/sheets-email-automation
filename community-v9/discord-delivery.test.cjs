@@ -119,4 +119,26 @@ test('QA pre-existing formula protected even when it displays blank',()=>{const 
 test('QA changed percentage formula blocks write',()=>{const f=qaFixture();f.grid.percent.userEnteredValue.formulaValue='=1';assert.throws(()=>f.run(),/RESULT_FORMULA_MISMATCH/);assert.equal(f.writes,0);});
 test('QA repeat never overwrites an already saved number',()=>{const f=qaFixture();f.run();assert.throws(()=>f.run(),/RESULT_CELL_OCCUPIED/);assert.equal(f.writes,1);});
 test('QA failed readback requires review rather than retry',()=>{const f=qaFixture();f.corrupt=true;assert.throws(()=>f.run(),/RESULT_WRITE_VERIFY_REQUIRED/);assert.equal(f.writes,1);});
+
+test('successful reaction activity schedules result from actual completion',()=>{const f=reactionFixture(1);const r=f.run();assert.equal(r.resultJob.state,'PENDING');assert.equal(r.resultJob.dueAt,f.now+86400000);assert.equal(r.resultSpec.botId,f.config.botId);});
+test('poll result uses sent duration, not later setting',()=>{const f=reactionFixture(),old=f.prepare;f.prepare=()=>({...old(),poll:{poll:{duration:12}}});const r=f.run();assert.equal(r.resultJob.dueAt,f.now+12*3600000+60000);});
+test('no result job without explicit options',()=>{const f=fixture(1);const old=f.prepare;f.prepare=()=>({...old(),reactions:[]});assert.equal(f.run().resultJob,undefined);});
+test('failed reaction does not schedule result',()=>{const f=reactionFixture(1);f.reactionResponses=[{status:403}];assert.equal(f.run().resultJob,undefined);});
+const makeJob=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'DiscordDelivery.gs'),'utf8')+'\nDiscordActivityResultJob_;');
+function jobFixture(){
+ const f={now:1700000000000,active:true,match:true,reads:0,collects:0,throttle:0,tokens:0};
+ f.r={state:'SENT',key:'fixture_sheet|fixture_doc',signature:'sig',messageId:id(4),pollId:id(5),resultJob:{state:'PENDING',dueAt:f.now,attempts:0}};
+ f.result={status:'READY',participants:3,reactionParticipants:2,pollParticipants:2,overlap:1,observedAt:f.now,reactions:[{emoji:'🇦',count:2,users:['private']}],answers:[{answerId:1,emoji:'🇦',text:'A',count:2,users:['private']}],users:['private']};
+ f.run=()=>makeJob({now:()=>f.now,token:()=>String(++f.tokens),lock:fn=>fn(),active:()=>f.active,matches:()=>f.match,read:()=>{f.reads++;return JSON.parse(JSON.stringify(f.r));},write:(k,r)=>{f.r=JSON.parse(JSON.stringify(r));},collect:()=>{f.collects++;if(f.error)throw Error(f.error);if(f.mutate)f.mutate();return f.result;},throttleUntil:()=>f.throttle}).run(f.r.key);
+ return f;
+}
+test('automatic job stores only aggregates once and never resends',()=>{const f=jobFixture();assert.equal(f.run().state,'READY');assert.equal(f.r.resultJob.snapshot.participants,3);assert.ok(!JSON.stringify(f.r).includes('private'));f.run();assert.equal(f.collects,1);});
+test('not due and paused jobs do not fetch',()=>{const f=jobFixture();f.now--;assert.equal(f.run().state,'SKIPPED');f.now++;f.active=false;f.run();assert.equal(f.collects,0);});
+test('unfinalized result retries later rather than writing zero',()=>{const f=jobFixture();f.result={status:'WAITING',notBefore:f.now};assert.equal(f.run().state,'RETRY');assert.equal(f.r.resultJob.nextAt,f.now+300000);f.run();assert.equal(f.collects,1);f.now+=300000;f.result={status:'READY',participants:0,reactions:[],answers:[]};assert.equal(f.run().state,'READY');assert.equal(f.r.resultJob.snapshot.participants,0);});
+test('rate limit respects shared throttle',()=>{const f=jobFixture();f.error='RESULT_RATE_LIMIT';f.throttle=f.now+600000;f.run();assert.equal(f.r.resultJob.nextAt,f.throttle);});
+test('destination change stops collection',()=>{const f=jobFixture();f.match=false;f.run();assert.equal(f.r.resultJob.state,'REVIEW');assert.equal(f.collects,0);});
+test('permanent HTTP failure is review, not a false zero',()=>{const f=jobFixture();f.error='RESULT_HTTP_403';assert.equal(f.run().state,'REVIEW');assert.equal(f.r.resultJob.snapshot,undefined);});
+test('retry cap prevents recurring polling',()=>{const f=jobFixture();f.error='RESULT_RATE_LIMIT';for(let i=0;i<5;i++){f.run();f.now=f.r.resultJob.nextAt||f.now;}assert.equal(f.r.resultJob.state,'REVIEW');assert.equal(f.collects,5);f.run();assert.equal(f.collects,5);});
+test('interrupted read reclaims only after lease expires',()=>{const f=jobFixture();f.r.resultJob={...f.r.resultJob,state:'READING',attempts:1,claim:'old',leaseUntil:f.now+360000};f.run();assert.equal(f.collects,0);f.now+=360000;assert.equal(f.run().state,'READY');assert.equal(f.r.resultJob.attempts,2);});
+test('changed receipt during network read cannot be overwritten',()=>{const f=jobFixture();f.mutate=()=>{f.r.signature='new';};assert.equal(f.run().state,'SUPERSEDED');assert.equal(f.r.signature,'new');});
 console.log(n+'/'+n+' passed');

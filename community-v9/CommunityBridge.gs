@@ -7,7 +7,7 @@ function CommunityDiscordReadModel_(d){
   function receipt(raw){
     const r=parse(raw);
     if(!['SENT','SENDING','PARTIAL','REVIEW_REQUIRED','RETRY_LATER','REJECTED','EXPIRED'].includes(r.state))return null;
-    return {state:r.state,when:Number.isFinite(r.when)?r.when:null,updatedAt:Number.isFinite(r.updatedAt)?r.updatedAt:null,messageId:isId(r.messageId)?r.messageId:null,pollId:isId(r.pollId)?r.pollId:null,channelId:isId(r.channelId)?r.channelId:null,reason:/^[A-Z0-9_]{1,80}$/.test(r.reason||'')?r.reason:null};
+    return {resultJob:r.resultJob&&['PENDING','RETRY','READING','READY','REVIEW'].includes(r.resultJob.state)?{state:r.resultJob.state,participants:Number.isSafeInteger(r.resultJob.snapshot?.participants)?r.resultJob.snapshot.participants:null,observedAt:Number.isFinite(r.resultJob.snapshot?.observedAt)?r.resultJob.snapshot.observedAt:null,nextAt:Number.isFinite(r.resultJob.nextAt??r.resultJob.dueAt)?(r.resultJob.nextAt??r.resultJob.dueAt):null}:null,state:r.state,when:Number.isFinite(r.when)?r.when:null,updatedAt:Number.isFinite(r.updatedAt)?r.updatedAt:null,messageId:isId(r.messageId)?r.messageId:null,pollId:isId(r.pollId)?r.pollId:null,channelId:isId(r.channelId)?r.channelId:null,reason:/^[A-Z0-9_]{1,80}$/.test(r.reason||'')?r.reason:null};
   }
   function state(p){
     const map=parse(get(p,'DISCORD_CHANNEL_MAP')),channels={};
@@ -34,7 +34,7 @@ function CommunityDiscordReadModel_(d){
       const data=d.calendar(force===true);
       return {connected:true,tab:data.tab,errors:data.errors,items:data.items.map(i=>{
         const r=receipt(p[d.receiptKey(i.key)]);
-        return {key:i.key,when:i.when,channel:i.channel,format:i.format,title:i.title,enabled:i.enabled,state:r?r.state:'PENDING',locked:!!(r&&(r.messageId||r.pollId||['SENT','SENDING','PARTIAL','REVIEW_REQUIRED'].includes(r.state))),resultTarget:i.channel==='ACTIVITY'&&i.resultTarget?i.resultTarget:null};
+        return {key:i.key,when:i.when,channel:i.channel,format:i.format,title:i.title,enabled:i.enabled,state:r?r.state:'PENDING',locked:!!(r&&(r.messageId||r.pollId||['SENT','SENDING','PARTIAL','REVIEW_REQUIRED'].includes(r.state))),resultTarget:i.channel==='ACTIVITY'&&i.resultTarget?i.resultTarget:null,resultJob:i.channel==='ACTIVITY'&&r?r.resultJob:null};
       })};
     }
     throw Error('UNKNOWN_VIEW');

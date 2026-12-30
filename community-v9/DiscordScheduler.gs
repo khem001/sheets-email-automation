@@ -1,5 +1,5 @@
 /** Isolated scheduler candidate; do not install before integration. */
-function DiscordSchedulePlan_(items,receipts,now,active,throttle,prepared){
+function DiscordSchedulePlan_(items,receipts,now,active,throttle,prepared,resultJobs=[]){
   'use strict';
   if(!active)return {at:null,actions:[]};
   const terminal=new Set(['SENT','REVIEW_REQUIRED','REJECTED','EXPIRED','CANCELLED']);
@@ -20,7 +20,25 @@ function DiscordSchedulePlan_(items,receipts,now,active,throttle,prepared){
     if(now>=i.when-120000&&now<i.when&&stamp!==i.when){actions.push({key:i.key,action:'PREPARE'});at=Math.min(at,due);continue;}
     at=Math.min(at,now<i.when-120000&&stamp!==i.when?i.when-120000:due);
   }
+  // Jobs belong to delivered receipts, including the preceding month. Posting actions retain priority.
+  for(const j of resultJobs){
+    const wake=Math.max(j.at,throttle||0);
+    if(!Number.isFinite(wake))continue;
+    if(wake<=now)actions.push({key:j.key,action:'COLLECT_RESULT'});else at=Math.min(at,wake);
+  }
   return {at,actions};
+}
+function DiscordPendingResultJobs_(properties,sheetId){
+  const jobs=[];
+  for(const k of Object.keys(properties)){
+    if(!k.startsWith('DC_RECEIPT_'))continue;
+    let r;try{r=JSON.parse(properties[k]);}catch(e){continue;}
+    const j=r?.resultJob;
+    if(r?.state!=='SENT'||typeof r.key!=='string'||!r.key.startsWith(sheetId+'|')||!j||!['PENDING','RETRY','READING'].includes(j.state))continue;
+    const at=j.state==='READING'?j.leaseUntil:j.nextAt??j.dueAt;
+    if(Number.isFinite(at))jobs.push({key:r.key,at});
+  }
+  return jobs.sort((a,b)=>a.at-b.at||a.key.localeCompare(b.key));
 }
 function DiscordTimerManager_(d){
   'use strict';
@@ -69,7 +87,7 @@ function discordSchedulerSnapshot_(p,now){
     const r=p.getProperty(discordDeliveryReceiptKey_(i.key));if(r)receipts[i.key]=JSON.parse(r);
     const stamp=p.getProperty('DC_PREP_'+discordDeliveryHash_(i.key));if(stamp)prepared[i.key]=Number(stamp);
   }
-  return {data,receipts,prepared};
+  return {data,receipts,prepared,resultJobs:DiscordPendingResultJobs_(p.getProperties(),id)};
 }
 // Private candidate entry. No public enable/install RPC until the integration review.
 function discordSchedulerReplanV9_(){
@@ -77,7 +95,7 @@ function discordSchedulerReplanV9_(){
     const p=PropertiesService.getScriptProperties(),timer=discordSchedulerTimer_();
     if(p.getProperty('DISCORD_ENABLED')!=='true')return timer.reconcile(null);
     const now=Date.now(),s=discordSchedulerSnapshot_(p,now);
-    const plan=DiscordSchedulePlan_(s.data.items,s.receipts,now,true,Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0),s.prepared);
+    const plan=DiscordSchedulePlan_(s.data.items,s.receipts,now,true,Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0),s.prepared,s.resultJobs);
     return timer.reconcile(plan.actions.length?now:plan.at);
   });
 }
@@ -95,7 +113,7 @@ function discordSchedulerWakeV9_(e){
   if(!claimed)return;
   try{
     const now=Date.now(),s=discordSchedulerSnapshot_(p,now);
-    const plan=DiscordSchedulePlan_(s.data.items,s.receipts,now,true,Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0),s.prepared);
+    const plan=DiscordSchedulePlan_(s.data.items,s.receipts,now,true,Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0),s.prepared,s.resultJobs);
     for(const a of plan.actions){
       if(p.getProperty('DISCORD_ENABLED')!=='true')break;
       if(Date.now()-now>180000)break;
@@ -103,6 +121,8 @@ function discordSchedulerWakeV9_(e){
         const i=s.data.items.find(x=>x.key===a.key);
         // Metadata-only preparation: body and image remain deferred until dispatch.
         if(i&&i.enabled)p.setProperty('DC_PREP_'+discordDeliveryHash_(i.key),String(i.when));
+      }else if(a.action==='COLLECT_RESULT'){
+        try{discordCollectActivityDue_(a.key);}catch(e){return;} // retain bounded recovery wake; result failures cannot pause posting.
       }else{
         const result=discordDispatchDue_(a.key);
         if(result&&result.state==='BUSY')return; // retain recovery wake; avoid tight retries.

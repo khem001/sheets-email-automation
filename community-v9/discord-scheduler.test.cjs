@@ -36,4 +36,10 @@ test('unrelated columns ignored',()=>assert.equal(relevant({...event,firstColumn
 test('other workbook ignored',()=>assert.equal(relevant(event,'other','Jan'),false));
 test('other month ignored',()=>assert.equal(relevant(event,'w','Feb'),false));
 test('range overlapping X to Z accepted',()=>assert.equal(relevant({...event,firstColumn:1,lastColumn:24},'w','Jan'),true));
+
+const pending=vm.runInContext('DiscordPendingResultJobs_',ctx);
+test('result job uses same earliest wake without idle polling',()=>{const r=plan([],{},now,true,0,{},[{key:'result',at:now+60000}]);assert.equal(r.at,now+60000);assert.equal(r.actions.length,0);});
+test('due posting has priority over result collection',()=>{const r=plan([i],{},i.when,true,0,{},[{key:'result',at:i.when}]);assert.equal(r.actions.map(a=>a.action).join(','),'DISPATCH,COLLECT_RESULT');});
+test('result job also respects disabled flag and rate limit',()=>{assert.equal(plan([],{},now,false,0,{},[{key:'r',at:now}]).at,null);const r=plan([],{},now,true,now+60000,{},[{key:'r',at:now}]);assert.equal(r.at,now+60000);assert.equal(r.actions.length,0);});
+test('pending delivered jobs survive month rollover, not other workbook or ready receipts',()=>{const receipts={DC_RECEIPT_1:JSON.stringify({state:'SENT',key:'sheet|dec',resultJob:{state:'PENDING',dueAt:now}}),DC_RECEIPT_2:JSON.stringify({state:'SENT',key:'sheet|jan',resultJob:{state:'READING',leaseUntil:now+1000}}),DC_RECEIPT_3:JSON.stringify({state:'SENT',key:'other|dec',resultJob:{state:'PENDING',dueAt:now}}),DC_RECEIPT_4:JSON.stringify({state:'SENT',key:'sheet|done',resultJob:{state:'READY',dueAt:now}}),DC_RECEIPT_5:'invalid'};const j=pending(receipts,'sheet');assert.equal(j.map(x=>x.key).join(','),'sheet|dec,sheet|jan');assert.equal(j[1].at,now+1000);});
 console.log(n+'/'+n+' passed');
