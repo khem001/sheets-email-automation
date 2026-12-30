@@ -10,7 +10,14 @@ function DiscordDelivery_(core,d){
       if(receipt&&terminal.includes(receipt.state))return receipt;
       const persist=(state,extra={})=>{
         receipt={...receipt,...extra,key,state,updatedAt:d.now()};
-        if(state==='SENT'&&!receipt.resultJob){const spec=receipt.resultSpec;if(spec&&Number.isInteger(spec.hours)&&spec.hours>=1&&spec.hours<=168&&(spec.poll||spec.emojis?.length))receipt.resultJob={state:'PENDING',dueAt:receipt.updatedAt+spec.hours*3600000+(spec.poll?60000:0),attempts:0};}
+        if(state==='SENT'&&!receipt.resultJob){
+          const spec=receipt.resultSpec;
+          if(spec&&Number.isInteger(spec.hours)&&spec.hours>=1&&spec.hours<=168&&(spec.poll||spec.emojis?.length)){
+            const reactionHours=spec.emojis?.length?(spec.reactionHours??(spec.poll?0:spec.hours)):0;
+            const wait=Math.max(spec.poll?spec.hours*3600000+60000:0,reactionHours*3600000);
+            receipt.resultJob={state:'PENDING',dueAt:receipt.updatedAt+wait,attempts:0};
+          }
+        }
         d.write(key,receipt);return receipt;
       };
       if(receipt&&receipt.state==='SENDING')return persist('REVIEW_REQUIRED',{reason:'UNCERTAIN_PREVIOUS_SEND'});
@@ -36,7 +43,7 @@ function DiscordDelivery_(core,d){
       }catch(e){return persist(receipt&&receipt.messageId?'REVIEW_REQUIRED':'REJECTED',{reason:'SOURCE_INVALID_OR_UNAVAILABLE'});}
       const signature=d.hash(JSON.stringify([key,item.when,item.format,channelId,config.guildId,config.botId,prepared.digest]));
       if(receipt&&receipt.signature!==signature)return persist('REVIEW_REQUIRED',{reason:'SOURCE_OR_DESTINATION_CHANGED'});
-      if(!receipt)receipt={key,signature,channelId,when:item.when,format:item.format,attempts:{message:0,poll:0},resultSpec:item.channel==='ACTIVITY'&&Array.isArray(prepared.reactions)?{version:1,emojis:prepared.reactions.slice(),poll:!!prepared.poll,hours:prepared.poll?prepared.poll.poll?.duration:24,botId:config.botId,guildId:config.guildId}:null};
+      if(!receipt)receipt={key,signature,channelId,when:item.when,format:item.format,attempts:{message:0,poll:0},resultSpec:item.channel==='ACTIVITY'&&Array.isArray(prepared.reactions)?{version:1,emojis:prepared.reactions.slice(),poll:!!prepared.poll,hours:prepared.poll?prepared.poll.poll?.duration:(prepared.reactionHours??24),reactionHours:prepared.reactionHours??24,botId:config.botId,guildId:config.guildId}:null};
       if(receipt.channelId!==channelId||!receipt.attempts||typeof receipt.attempts!=='object')throw Error('INVALID_RECEIPT');
       let channel;
       try{channel=d.channel(config,channelId);}catch(e){
@@ -169,6 +176,8 @@ function discordDeliveryService_(){
     prepare:(item,c)=>{
       const source=discordReadDocLinks_(DocumentApp.openById(item.docId).getBody());
       const hours=Number(p.getProperty('DISCORD_POLL_HOURS')||24),multiselect=p.getProperty('DISCORD_POLL_MULTI')==='true';
+      const reactionHours=Number(p.getProperty('DISCORD_REACTION_HOURS')||24);
+      if(!Number.isInteger(reactionHours)||reactionHours<1||reactionHours>168)throw Error('INVALID_REACTION_DURATION');
       const out=core.payload(item,source.text,{hours,multiselect,linkRuns:source.linkRuns});
       let image=null,imageHash='';
       if(out.imageId){
@@ -181,7 +190,7 @@ function discordDeliveryService_(){
         if(!valid)throw Error('IMAGE_SIGNATURE_INVALID');
         imageHash=discordDeliveryHash_(bytes);
       }
-      return {message:out.message,poll:out.poll,image,reactions:out.reactions,digest:discordDeliveryHash_(JSON.stringify([out.message,out.poll,imageHash,out.reactions]))};
+      return {message:out.message,poll:out.poll,image,reactions:out.reactions,reactionHours,digest:discordDeliveryHash_(JSON.stringify([out.message,out.poll,imageHash,out.reactions]))};
     },
     send:(c,id,body,image)=>call(c,'/channels/'+id+'/messages','post',body,image),
     react:(c,id,messageId,emoji)=>{if(!discordChoiceEmoji_(emoji))throw Error('INVALID_REACTION');return call(c,'/channels/'+id+'/messages/'+messageId+'/reactions/'+encodeURIComponent(emoji)+'/@me','put');}
@@ -220,6 +229,9 @@ function DiscordActivityResultReader_(d){
     const spec=receipt.resultSpec;
     if(!spec||spec.version!==1||!Array.isArray(spec.emojis)||spec.emojis.length>10||spec.emojis.some(e=>typeof e!=='string'||!e||e.length>64)||new Set(spec.emojis.map(emojiKey)).size!==spec.emojis.length||typeof spec.poll!=='boolean'||spec.poll!==(receipt.format===2))throw Error('RESULT_SPEC_REQUIRED');
     if(!spec.emojis.length&&!spec.poll)return {status:'NOT_APPLICABLE'};
+    // Old receipts preserve their original behavior. New receipts freeze the
+    // independent Reaction duration at delivery, not the current UI setting.
+    if(spec.reactionHours!==undefined&&(!Number.isInteger(spec.reactionHours)||spec.reactionHours<1||spec.reactionHours>168))throw Error('RESULT_REACTION_DURATION_INVALID');
     if(spec.poll&&!snow(receipt.pollId))throw Error('RESULT_POLL_REQUIRED');
     const main=d.message(receipt.channelId,receipt.messageId);
     function verify(msg,id){
@@ -235,8 +247,13 @@ function DiscordActivityResultReader_(d){
       if(!poll||!Array.isArray(poll.answers)||poll.answers.length<2||poll.answers.length>10)throw Error('RESULT_POLL_UNAVAILABLE');
       const expiry=Date.parse(poll.expiry);
       if(!Number.isFinite(expiry))throw Error('RESULT_POLL_EXPIRY_UNKNOWN');
-      if(now<expiry||poll.results?.is_finalized!==true)return {status:'WAITING',notBefore:expiry};
-    }else if(now<posted+86400000)return {status:'WAITING',notBefore:posted+86400000};
+      const reactionEnd=spec.emojis.length&&spec.reactionHours!==undefined?posted+spec.reactionHours*3600000:posted;
+      const notBefore=Math.max(expiry,reactionEnd);
+      if(now<notBefore||poll.results?.is_finalized!==true)return {status:'WAITING',notBefore};
+    }else{
+      const notBefore=posted+(spec.reactionHours??24)*3600000;
+      if(now<notBefore)return {status:'WAITING',notBefore};
+    }
     const union=new Set(),reactionUsers=new Set(),pollUsers=new Set(),reactions=[],answers=[];
     let requests=0;
     function people(load,expected){

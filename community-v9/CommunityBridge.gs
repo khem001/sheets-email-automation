@@ -12,10 +12,10 @@ function CommunityDiscordReadModel_(d){
   function state(p){
     const map=parse(get(p,'DISCORD_CHANNEL_MAP')),channels={};
     for(const role of roles)if(isId(map[role]))channels[role]=map[role];
-    const hours=Number(get(p,'DISCORD_POLL_HOURS')||24);
+    const hours=Number(get(p,'DISCORD_POLL_HOURS')||24),reactionHours=Number(get(p,'DISCORD_REACTION_HOURS')||24);
     const timer=parse(get(p,'DISCORD_SCHEDULER_TIMER_V9'));
     const timers=d.timers();
-    return {configured:!!get(p,'DISCORD_BOT_TOKEN'),botName:get(p,'DISCORD_BOT_NAME').slice(0,100),guildId:isId(get(p,'DISCORD_GUILD_ID'))?get(p,'DISCORD_GUILD_ID'):'',channels,sheetId:/^[A-Za-z0-9_-]{10,180}$/.test(get(p,'DISCORD_SHEET_ID'))?get(p,'DISCORD_SHEET_ID'):'',enabled:get(p,'DISCORD_ENABLED')==='true',schedulerError:!!get(p,'DISCORD_SCHEDULER_ERROR'),poll:{hours:Number.isInteger(hours)&&hours>=1&&hours<=168?hours:24,multiselect:get(p,'DISCORD_POLL_MULTI')==='true'},trigger:{count:timers.length,ready:timers.length===1&&timers[0]===timer.id,nextAt:Number.isFinite(timer.at)&&timers.includes(timer.id)?timer.at:null}};
+    return {configured:!!get(p,'DISCORD_BOT_TOKEN'),botName:get(p,'DISCORD_BOT_NAME').slice(0,100),guildId:isId(get(p,'DISCORD_GUILD_ID'))?get(p,'DISCORD_GUILD_ID'):'',channels,sheetId:/^[A-Za-z0-9_-]{10,180}$/.test(get(p,'DISCORD_SHEET_ID'))?get(p,'DISCORD_SHEET_ID'):'',enabled:get(p,'DISCORD_ENABLED')==='true',schedulerError:!!get(p,'DISCORD_SCHEDULER_ERROR'),poll:{hours:Number.isInteger(hours)&&hours>=1&&hours<=168?hours:24,multiselect:get(p,'DISCORD_POLL_MULTI')==='true'},reaction:{hours:Number.isInteger(reactionHours)&&reactionHours>=1&&reactionHours<=168?reactionHours:24},trigger:{count:timers.length,ready:timers.length===1&&timers[0]===timer.id,nextAt:Number.isFinite(timer.at)&&timers.includes(timer.id)?timer.at:null}};
   }
   function history(p){
     return Object.keys(p).filter(k=>k.startsWith('DC_RECEIPT_')).map(k=>receipt(p[k])).filter(Boolean).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
@@ -51,13 +51,18 @@ function communityDiscordGetState(view,force){
     receiptKey:discordDeliveryReceiptKey_
   }).read(view,force);
 }
-function communityDiscordSetPoll(hours,multiselect){
+function communityDiscordSetPoll(hours,multiselect,reactionHours){
   discordCalendarOwner_();
-  if(!Number.isInteger(hours)||hours<1||hours>168||typeof multiselect!=='boolean')throw Error('ค่าตั้งโพลไม่ถูกต้อง');
+  const valid=x=>Number.isInteger(x)&&x>=1&&x<=168;
+  if(!valid(hours)||typeof multiselect!=='boolean'||reactionHours!==undefined&&!valid(reactionHours))throw Error('ค่าตั้งเวลา Poll หรือ Reaction ไม่ถูกต้อง');
   return discordSchedulerLock_(()=>{
     const p=PropertiesService.getScriptProperties();
-    if(p.getProperty('DISCORD_ENABLED')==='true')throw Error('หยุดการโพสต์ก่อนเปลี่ยนค่าโพล');
-    p.setProperties({DISCORD_POLL_HOURS:String(hours),DISCORD_POLL_MULTI:String(multiselect)},false);
-    return {hours,multiselect};
+    if(p.getProperty('DISCORD_ENABLED')==='true')throw Error('หยุดการโพสต์ก่อนเปลี่ยนค่า Poll หรือ Reaction');
+    const updates={DISCORD_POLL_HOURS:String(hours),DISCORD_POLL_MULTI:String(multiselect)};
+    // Older clients may omit the new argument; never reset their saved duration.
+    if(reactionHours!==undefined)updates.DISCORD_REACTION_HOURS=String(reactionHours);
+    p.setProperties(updates,false);
+    const saved=Number(p.getProperty('DISCORD_REACTION_HOURS')||24);
+    return {hours,multiselect,reactionHours:valid(saved)?saved:24};
   });
 }

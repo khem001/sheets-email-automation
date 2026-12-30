@@ -121,7 +121,7 @@ test('QA repeat never overwrites an already saved number',()=>{const f=qaFixture
 test('QA failed readback requires review rather than retry',()=>{const f=qaFixture();f.corrupt=true;assert.throws(()=>f.run(),/RESULT_WRITE_VERIFY_REQUIRED/);assert.equal(f.writes,1);});
 
 test('successful reaction activity schedules result from actual completion',()=>{const f=reactionFixture(1);const r=f.run();assert.equal(r.resultJob.state,'PENDING');assert.equal(r.resultJob.dueAt,f.now+86400000);assert.equal(r.resultSpec.botId,f.config.botId);});
-test('poll result uses sent duration, not later setting',()=>{const f=reactionFixture(),old=f.prepare;f.prepare=()=>({...old(),poll:{poll:{duration:12}}});const r=f.run();assert.equal(r.resultJob.dueAt,f.now+12*3600000+60000);});
+test('poll result uses sent duration, not later setting',()=>{const f=reactionFixture(),old=f.prepare;f.prepare=()=>({...old(),poll:{poll:{duration:12}},reactionHours:1});const r=f.run();assert.equal(r.resultJob.dueAt,f.now+12*3600000+60000);});
 test('no result job without explicit options',()=>{const f=fixture(1);const old=f.prepare;f.prepare=()=>({...old(),reactions:[]});assert.equal(f.run().resultJob,undefined);});
 test('failed reaction does not schedule result',()=>{const f=reactionFixture(1);f.reactionResponses=[{status:403}];assert.equal(f.run().resultJob,undefined);});
 const makeJob=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'DiscordDelivery.gs'),'utf8')+'\nDiscordActivityResultJob_;');
@@ -155,4 +155,13 @@ test('pending result falls back to live reader',()=>{const f=storedFixture();f.r
 test('QA uses matching stored snapshot and checks it under lock',()=>{const f=qaFixture(),snap='a'.repeat(64);f.fresh.snapshotId=snap;f.expected.snapshotId=snap;f.latestSnapshotId=snap;assert.equal(f.run().status,'SAVED');assert.equal(f.writes,1);});
 test('QA stale snapshot digest blocks save despite identical count',()=>{const f=qaFixture();f.fresh.snapshotId='a'.repeat(64);f.expected.snapshotId='b'.repeat(64);assert.throws(()=>f.run(),/RESULT_PREVIEW_CHANGED/);assert.equal(f.writes,0);});
 test('QA snapshot replacement during confirmation blocks save',()=>{const f=qaFixture();f.fresh.snapshotId=f.expected.snapshotId='a'.repeat(64);f.latestSnapshotId='b'.repeat(64);assert.throws(()=>f.run(),/RESULT_SNAPSHOT_CHANGED/);assert.equal(f.writes,0);});
+
+test('reaction only uses configured duration frozen in receipt',()=>{const f=reactionFixture(1),old=f.prepare;f.prepare=()=>({...old(),reactionHours:3});const r=f.run();assert.equal(r.resultSpec.reactionHours,3);assert.equal(r.resultJob.dueAt,f.now+3*3600000);f.prepare=()=>({...old(),reactionHours:8});assert.equal(f.run().resultJob.dueAt,r.resultJob.dueAt);});
+test('combined activity waits for later Reaction deadline',()=>{const f=reactionFixture(),old=f.prepare;f.prepare=()=>({...old(),poll:{poll:{duration:1}},reactionHours:6});const r=f.run();assert.equal(r.resultJob.dueAt,f.now+6*3600000);assert.equal(r.resultSpec.hours,1);assert.equal(r.resultSpec.reactionHours,6);});
+test('equal durations allow poll finalization buffer',()=>{const f=reactionFixture(),old=f.prepare;f.prepare=()=>({...old(),poll:{poll:{duration:2}},reactionHours:2});assert.equal(f.run().resultJob.dueAt,f.now+2*3600000+60000);});
+test('reaction-only result gates against frozen duration',()=>{const f=resultFixture();f.receipt.format=1;f.receipt.resultSpec.poll=false;f.receipt.resultSpec.reactionHours=2;f.now=f.receipt.when+2*3600000-1;assert.equal(f.run().status,'WAITING');f.now++;assert.equal(f.run().participants,2);});
+test('finalized poll cannot bypass longer Reaction duration',()=>{const f=resultFixture();f.receipt.resultSpec.reactionHours=48;const r=f.run();assert.equal(r.status,'WAITING');assert.equal(r.notBefore,f.receipt.when+48*3600000);assert.equal(f.reactCalls.length,0);f.now=r.notBefore;assert.equal(f.run().participants,3);});
+test('shorter Reaction duration cannot bypass actual poll expiry',()=>{const f=resultFixture();f.receipt.resultSpec.reactionHours=1;f.now=f.receipt.when+2*3600000;assert.equal(f.run().notBefore,f.receipt.when+86400000);});
+test('invalid saved Reaction duration fails closed',()=>{const f=resultFixture();f.receipt.resultSpec.reactionHours=0;assert.throws(f.run,/RESULT_REACTION_DURATION_INVALID/);assert.equal(f.reads,0);});
+test('legacy combined receipt keeps original poll-only deadline',()=>{const f=resultFixture();f.now=f.receipt.when+3600000;f.poll.poll.expiry=new Date(f.now).toISOString();assert.equal(f.run().participants,3);});
 console.log(n+'/'+n+' passed');

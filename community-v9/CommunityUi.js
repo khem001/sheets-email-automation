@@ -56,8 +56,12 @@ function installCommunityUiV9_(){
     const save=actionBtn('บันทึกห้อง',async()=>{const map=Object.fromEntries(Object.entries(selects).map(([k,s])=>[k,s.value]));if(!guild.value||Object.values(map).some(x=>!x)||new Set(Object.values(map)).size!==4)throw Error('เลือก 4 ห้องที่ไม่ซ้ำกัน');await call('discordSaveRooms',guild.value,map);changed=false;d.close();toast('บันทึกห้องแล้ว · ยังไม่เปิดโพสต์');await refreshDc();});
     const disconnect=actionBtn('ยกเลิกการเชื่อมต่อ',async()=>{if(!await ask('ยกเลิก Bot','หยุดการโพสต์และลบ Token ที่บันทึกไว้?'))return;await call('discordDisconnectBot');changed=false;d.close();toast('ยกเลิกการเชื่อมต่อแล้ว');await refreshDc();},'danger');
     body.append(attach(make('div','actions'),connect,discover,save,disconnect));d.addEventListener('close',()=>{pass.value='';if(changed&&active==='dcSettings')refreshDc();},{once:true});}
-  function pollModal(){const body=make('div'),hours=field(body,'ระยะเวลา (ชั่วโมง)',make('input')),multi=make('input');hours.type='number';hours.min='1';hours.max='168';hours.step='1';hours.value=dcSettings?.poll.hours||24;multi.type='checkbox';multi.checked=!!dcSettings?.poll.multiselect;field(body,'เลือกหลายคำตอบ ',multi);
-    const d=dialog('โพล',body);body.append(actionBtn('บันทึก',async()=>{await call('communityDiscordSetPoll',Number(hours.value),multi.checked);d.close();toast('บันทึกค่าโพลแล้ว');await refreshDc();}));}
+  function pollModal(){const body=make('div'),hours=field(body,'ระยะเวลา Poll (ชั่วโมง)',make('input')),reaction=field(body,'ระยะเวลาเก็บผล Reaction (ชั่วโมง)',make('input')),multi=make('input');
+    for(const input of [hours,reaction]){input.type='number';input.min='1';input.max='168';input.step='1';input.required=true;}
+    hours.value=dcSettings?.poll.hours||24;reaction.value=dcSettings?.reaction?.hours||24;multi.type='checkbox';multi.checked=!!dcSettings?.poll.multiselect;field(body,'เลือกหลายคำตอบใน Poll ',multi);
+    body.append(make('p','muted','Poll ปิดเมื่อครบเวลา · Reaction ยังสามารถกดได้หลังครบเวลา · เมื่อมีทั้งสองอย่าง ระบบเก็บผลรวมครั้งเดียวหลังครบทั้งสองกำหนด'));
+    body.append(make('p','muted','หยุดโพสต์อัตโนมัติก่อนเปลี่ยนค่า · มีผลกับโพสต์ใหม่เท่านั้น'));
+    const d=dialog('Poll และ Reaction',body);body.append(actionBtn('บันทึก',async()=>{if(!hours.checkValidity()||!reaction.checkValidity())throw Error('ระบุจำนวนเต็ม 1–168 ชั่วโมง');await call('communityDiscordSetPoll',Number(hours.value),multi.checked,Number(reaction.value));d.close();toast('บันทึกค่ากิจกรรมแล้ว');await refreshDc();}));}
   function renderDcSettings(){const body=sections.dcSettings;body.replaceChildren();const tabs=make('div','community-setting-tabs');for(const [key,label] of [['connection','การเชื่อมต่อ'],['posting','การโพสต์']])tabs.append(btn(label,()=>{dcGroup=key;renderDcSettings()},'secondary'+(key===dcGroup?' active':'')));body.append(tabs);
     const s=dcSettings;if(!s){body.append(make('p','muted','ยังไม่ได้โหลดการตั้งค่า'));return;}
     if(dcGroup==='connection'){
@@ -74,6 +78,7 @@ function installCommunityUiV9_(){
       row(body,'โพสต์อัตโนมัติ',s.enabled?'เปิดอยู่':'ปิดอยู่',activation);
       if(s.schedulerError)body.append(make('p','community-note muted','ระบบต้องตรวจสอบ Trigger หรือข้อมูลปฏิทินก่อนเปิดอีกครั้ง'));
       row(body,'โพล',s.poll.hours+' ชั่วโมง · '+(s.poll.multiselect?'หลายคำตอบ':'คำตอบเดียว'),btn('จัดการ',pollModal));
+      row(body,'Reaction',(s.reaction?.hours||24)+' ชั่วโมงก่อนเก็บผล');
     }
   }
   function table(parent,head){const scroll=make('div','community-table'),t=make('table'),h=make('thead'),r=make('tr'),b=make('tbody');for(const x of head)r.append(make('th','',x));h.append(r);t.append(h,b);scroll.append(t);parent.append(scroll);return b;}
