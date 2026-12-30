@@ -83,12 +83,17 @@ function discordSchedulerLock_(fn){
 }
 function discordSchedulerSnapshot_(p,now){
   const id=p.getProperty('DISCORD_SHEET_ID');if(!id)throw Error('SHEET_NOT_CONFIGURED');
-  const data=discordCalendarReader_().read(id,now),receipts={},prepared={};
+  const data=discordCalendarReader_().read(id,now),snapshot=p.getProperties();
+  if(snapshot.DISCORD_SHEET_ID!==id)throw Error('SHEET_CONFIGURATION_CHANGED');
+  return DiscordSchedulerBuildSnapshot_(data,snapshot,id,discordDeliveryReceiptKey_,discordDeliveryHash_);
+}
+function DiscordSchedulerBuildSnapshot_(data,snapshot,id,receiptKey,hash){
+  const receipts={},prepared={};
   for(const i of data.items){
-    const r=p.getProperty(discordDeliveryReceiptKey_(i.key));if(r)receipts[i.key]=JSON.parse(r);
-    const stamp=p.getProperty('DC_PREP_'+discordDeliveryHash_(i.key));if(stamp)prepared[i.key]=Number(stamp);
+    const r=snapshot[receiptKey(i.key)];if(r)receipts[i.key]=JSON.parse(r);
+    const stamp=snapshot['DC_PREP_'+hash(i.key)];if(stamp)prepared[i.key]=Number(stamp);
   }
-  return {data,receipts,prepared,resultJobs:DiscordPendingResultJobs_(p.getProperties(),id)};
+  return {data,receipts,prepared,resultJobs:DiscordPendingResultJobs_(snapshot,id)};
 }
 // Private candidate entry. No public enable/install RPC until the integration review.
 function discordSchedulerReplanV9_(){

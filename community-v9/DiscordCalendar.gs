@@ -247,6 +247,11 @@ function DiscordActivityResultMapper_(blocks,month){
     // First matching result header below the sole activity; blank trailing template weeks are ignored.
     const h=resultHeaders.find(r=>r>post.r);
     if(h===undefined||resultHeaders.some(r=>r<post.r)||h+1>=end)throw Error('RESULT_HEADER_NOT_FOUND');
+    // Within a dated week, two result rows are ambiguous. The last dated week may
+    // have a trailing unused template, but only if the additional result cells are blank.
+    for(const other of resultHeaders.filter(r=>r!==h)){
+      if(weekIndex<weeks.length-1||other<=h+1||cell(other+1,c).userEnteredValue||cell(other+1,c+1).userEnteredValue)throw Error('RESULT_HEADER_AMBIGUOUS');
+    }
     const r=h+1,j=a1(r,c),v=a1(r,c+1),p=a1(r,c+2);
     const f=String(cell(r,c+2).userEnteredValue?.formulaValue||'').replace(/[\s$]/g,'').toUpperCase();
     if(f!=='='+j+'/'+v+'*100'&&f!=='=('+j+'/'+v+')*100')throw Error('RESULT_FORMULA_MISMATCH');
