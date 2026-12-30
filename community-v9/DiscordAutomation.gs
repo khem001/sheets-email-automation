@@ -9,7 +9,7 @@ function DiscordPermissionCheck_(guildId,botId,roles,member,channels,map,now){
   if(!byId.has(guildId))throw Error('MISSING_EVERYONE_ROLE');
   let base=bits(byId.get(guildId).permissions);
   for(const role of own){if(!byId.has(role))throw Error('MISSING_BOT_ROLE');base|=bits(byId.get(role).permissions);}
-  const required={VIEW_CHANNEL:1n<<10n,SEND_MESSAGES:1n<<11n,ATTACH_FILES:1n<<15n,SEND_POLLS:1n<<49n};
+  const required={VIEW_CHANNEL:1n<<10n,SEND_MESSAGES:1n<<11n,ATTACH_FILES:1n<<15n,SEND_POLLS:1n<<49n,ADD_REACTIONS:1n<<6n,READ_MESSAGE_HISTORY:1n<<16n};
   const roomKeys=['WELCOME','GENERAL','ACTIVITY','AISNAP'],selected=roomKeys.map(k=>map?.[k]);
   if(selected.some(x=>!id(x))||new Set(selected).size!==4)throw Error('INVALID_ROOM_MAPPING');
   return roomKeys.map(role=>{

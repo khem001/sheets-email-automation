@@ -9,6 +9,18 @@ const r={day:'2',docTitle:'2 / Activity / 13:15 / Topic',docId:'doc_1',imageId:'
 const i=c.row(r,now);
 const cases=[
 
+['January single regional indicators and question marker',()=>{const s='คำถามโหวต: 💡 **เลือกอะไร?**\n🇦 = One\n🇧 = Two\n🇨 = Three\n🇩 = Four';const p=c.payload(i,s);assert.equal(p.poll.poll.question.text,'เลือกอะไร?');assert.equal(p.reactions.join(','),'🇦,🇧,🇨,🇩');assert.ok(!p.message.content.includes('คำถามโหวต:'));}],
+['intro after marker and trailing education',()=>{const s='คำถามโหวต: งานอะไร?\nIntro\n\n📝 = Write\n📊 = Data\n\n1️⃣ Tip\nhttps://example.com';const p=c.payload(i,s);assert.equal(p.poll.poll.question.text,'งานอะไร?');assert.equal(p.reactions.length,2);assert.ok(p.message.content.includes('1️⃣ Tip'));}],
+['type 1 explicit options gets reactions only',()=>{const p=c.payload({...i,format:1},'Question?\n☕ = Coffee\n🍵 = Tea');assert.equal(p.poll,null);assert.equal(p.reactions.join(','),'☕,🍵');}],
+['type 1 decorative emojis get no reactions',()=>assert.equal(c.payload({...i,format:1},'Intro\n📚 อ่านหนังสือ\n1️⃣ Step').reactions.length,0)],
+['type 2 no choices rejected',()=>assert.throws(()=>c.payload(i,'Question?\n📚 Read'))],
+['duplicate emoji rejected',()=>assert.throws(()=>c.payload(i,'Question?\n☕ = Coffee\n☕ = Tea'))],
+['variation duplicate rejected',()=>assert.throws(()=>c.payload(i,'Question?\n⚙ = One\n⚙️ = Two'))],
+['type 1 long labels allowed',()=>assert.equal(c.payload({...i,format:1},'Question?\n😀 = '+('a'.repeat(80))+'\n😎 = Two').reactions.length,2)],
+['type 2 long labels rejected',()=>assert.throws(()=>c.payload(i,'Question?\n😀 = '+('a'.repeat(80))+'\n😎 = Two'))],
+['no invented reactions in General',()=>assert.equal(c.payload({...i,channel:'GENERAL',format:1},'Q\n😀 = One\n😎 = Two').reactions.length,0)],
+
+
 ['suppresses embeds in every room',()=>{for(const channel of ['WELCOME','GENERAL','ACTIVITY','AISNAP'])assert.equal(c.payload({...i,channel,format:3},'Hello').message.flags,4);}],
 ['bare URL wrapped once',()=>assert.equal(c.payload({...i,format:3},'เรียนต่อ https://example.com/course?a=1&b=2').message.content,'เรียนต่อ <https://example.com/course?a=1&b=2>')],
 ['already wrapped URL unchanged',()=>assert.equal(c.payload({...i,format:3},'<https://example.com/course>').message.content,'<https://example.com/course>')],

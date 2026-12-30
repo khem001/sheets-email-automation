@@ -4,13 +4,14 @@ const ctx=vm.createContext({});vm.runInContext(fs.readFileSync(path.join(__dirna
 const check=vm.runInContext('DiscordPermissionCheck_',ctx),service=vm.runInContext('DiscordAutomationService_',ctx);
 const guild='123456789012345678',bot='223456789012345678',roleA='323456789012345678',roleB='423456789012345678';
 const roles=['WELCOME','GENERAL','ACTIVITY','AISNAP'],map=Object.fromEntries(roles.map((r,i)=>[r,'52345678901234567'+i]));
-const view=1n<<10n,send=1n<<11n,attach=1n<<15n,poll=1n<<49n,all=view|send|attach|poll,now=1700000000000;
+const view=1n<<10n,send=1n<<11n,attach=1n<<15n,poll=1n<<49n,react=1n<<6n,history=1n<<16n,all=view|send|attach|poll|react|history,now=1700000000000;
 function permFixture(){
- const f={roles:[{id:guild,permissions:String(view|send)},{id:roleA,permissions:String(attach|poll)},{id:roleB,permissions:'0'}],member:{user:{id:bot},roles:[roleA,roleB]},channels:roles.map(k=>({id:map[k],guild_id:guild,type:0,permission_overwrites:[]})),map:{...map}};
+ const f={roles:[{id:guild,permissions:String(view|send|react|history)},{id:roleA,permissions:String(attach|poll)},{id:roleB,permissions:'0'}],member:{user:{id:bot},roles:[roleA,roleB]},channels:roles.map(k=>({id:map[k],guild_id:guild,type:0,permission_overwrites:[]})),map:{...map}};
  f.run=()=>check(guild,bot,f.roles,f.member,f.channels,f.map,now);return f;
 }
 let n=0;function test(label,fn){fn();n++;console.log('PASS '+label);}
 test('all four rooms require view send attach poll without admin',()=>assert.ok(permFixture().run().every(r=>r.ready)));
+test('missing reaction and history permission detected',()=>{const f=permFixture();f.roles[0].permissions=String(view|send);assert.ok(f.run().every(r=>r.missing.includes('ADD_REACTIONS')&&r.missing.includes('READ_MESSAGE_HISTORY')));});
 test('missing poll bit above 32 bits is detected',()=>{const f=permFixture();f.roles[1].permissions=String(attach);assert.ok(f.run().every(r=>r.missing.includes('SEND_POLLS')));});
 test('everyone channel deny applies',()=>{const f=permFixture();f.channels[0].permission_overwrites=[{id:guild,type:0,deny:String(send),allow:'0'}];assert.equal(f.run()[0].ready,false);});
 test('role allow overrides other role deny',()=>{const f=permFixture();f.channels[0].permission_overwrites=[{id:roleA,type:0,deny:String(poll),allow:'0'},{id:roleB,type:0,deny:'0',allow:String(poll)}];assert.equal(f.run()[0].ready,true);});

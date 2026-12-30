@@ -15,12 +15,35 @@ function CommunityDiscordCore() {
     const date=d.year+'-'+pad(d.month)+'-'+pad(day);
     return {key:date+'|'+r.docId,when:Date.UTC(d.year,d.month-1,day,h,min)-tz,channel:channel(m[2]),format,title:m[5],docId:r.docId,imageId:format===3?null:r.imageId,enabled:r.enabled!==false};
   }
+  function choices(text,required=false){
+    const lines=String(text).split(/\r?\n/), marker=/^\s*คำถามโหวต:\s*/;
+    const marks=lines.map((l,i)=>marker.test(l)?i:-1).filter(i=>i>=0);
+    if(marks.length>1)throw Error('Multiple poll questions');
+    const a=[],positions=[];
+    for(let i=0;i<lines.length;i++){
+      const m=lines[i].trim().match(/^(\S+)\s*=\s*(.+)$/u);
+      if(!m||!discordChoiceEmoji_(m[1]))continue;
+      a.push({emoji:m[1],text:m[2].trim()});positions.push(i);
+    }
+    // No inference from decorative icons or ordinary lists.
+    if(!a.length&&!required&&!marks.length)return {question:'',answers:[]};
+    if(a.length<2||a.length>10||new Set(a.map(x=>x.emoji.replace(/\uFE0F/g,''))).size!==a.length)throw Error('Invalid poll options');
+    if(positions.some((p,i)=>i&&lines.slice(positions[i-1]+1,p).some(x=>x.trim())))throw Error('Multiple option groups');
+    const first=positions[0];
+    let q;
+    if(marks.length){if(marks[0]>=first)throw Error('Invalid poll question position');q=lines[marks[0]].replace(marker,'').trim();}
+    else{q=lines.slice(0,first).map(x=>x.trim()).filter(Boolean).pop()||'';}
+    q=q.replace(/\*\*/g,'').trim();
+    const firstToken=q.split(/\s+/)[0];
+    if(discordChoiceEmoji_(firstToken))q=q.slice(firstToken.length).trim();
+    if(!q||q.length>300)throw Error('Invalid poll question');
+    return {question:q,answers:a};
+  }
   function poll(text,opts={}){
-    const lines=String(text).split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
-    const q=lines[0]||'', a=lines.slice(1).filter(x=>x!=='@everyone').map(x=>{const m=x.match(/^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|\p{Emoji_Modifier})*)\s*=\s*(.+)$/u);if(!m)throw Error('Invalid poll option');if(m[2].length>55)throw Error('Poll option too long');return {poll_media:{emoji:{name:m[1]},text:m[2]}};});
-    if(!q||q.length>300||a.length<2||a.length>10)throw Error('Invalid poll');
+    const parsed=choices(text,true);
+    const a=parsed.answers.map(x=>{if(x.text.length>55)throw Error('Poll option too long');return {poll_media:{emoji:{name:x.emoji},text:x.text}};});
     const duration=opts.hours===undefined?24:opts.hours;if(!Number.isInteger(duration)||duration<1||duration>168)throw Error('Invalid poll duration');
-    return {question:{text:q},answers:a,duration,allow_multiselect:opts.multiselect===true};
+    return {question:{text:parsed.question},answers:a,duration,allow_multiselect:opts.multiselect===true};
   }
   function plan(items,receipts,now,active){
     if(!active)return [];
@@ -37,10 +60,11 @@ function CommunityDiscordCore() {
     });
   }
   function payload(item,content,opts={}){
-    const raw=String(content), text=discordFormatLinks_(raw,opts.linkRuns||[]).trim();if(!text||text.length>2000)throw Error('Invalid message length');
+    const raw=String(content), parsed=(item.channel==='ACTIVITY'||item.format===2)?choices(raw,item.format===2):{answers:[]};
+    const text=discordFormatLinks_(raw,opts.linkRuns||[]).replace(/^([ \t]*)คำถามโหวต:[ \t]*/gm,'$1').trim();if(!text||text.length>2000)throw Error('Invalid message length');
     const mentions=/(^|\s)@everyone(\s|$)/.test(raw)?['everyone']:[];
     const msg={content:text,flags:4,allowed_mentions:{parse:mentions}}; // SUPPRESS_EMBEDS
-    return {message:msg,poll:item.format===2?{poll:poll(raw.trim(),opts),allowed_mentions:{parse:[]}}:null,imageId:item.imageId};
+    return {message:msg,poll:item.format===2?{poll:poll(raw.trim(),opts),allowed_mentions:{parse:[]}}:null,imageId:item.imageId,reactions:parsed.answers.map(a=>a.emoji)};
   }
   function classify(status,messageId){
     if(status>=200&&status<300&&/^\d+$/.test(String(messageId||'')))return 'SENT';
@@ -87,4 +111,9 @@ function discordFormatLinks_(source,runs){
     if(!safeUrl(url)||/[\[\]{}*|]/.test(url)||/[.,;:!?)}'"]$/.test(url))return url;
     return '<'+url+'>';
   });
+}
+
+/** Unicode only: single/pair regional indicators, keycap and pictographic graphemes. */
+function discordChoiceEmoji_(s){
+  return /^(?:\p{Regional_Indicator}{1,2}|[0-9#*]\uFE0F?\u20E3|\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)$/u.test(s);
 }

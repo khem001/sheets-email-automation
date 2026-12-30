@@ -49,8 +49,43 @@ function DiscordDelivery_(core,d){
         return persist('REVIEW_REQUIRED',{reason:'PREFLIGHT_FAILED'});
       }
       if(!channel||channel.id!==channelId||channel.guild_id!==config.guildId||![0,5].includes(channel.type))return persist('REJECTED',{reason:'DESTINATION_MISMATCH'});
-      const phases=prepared.poll?['message','poll']:['message'];
+      const reactions=prepared.reactions||[];
+      if(!Array.isArray(reactions)||reactions.length>10||new Set(reactions).size!==reactions.length||reactions.some(x=>typeof x!=='string'||!x||x.length>64)||reactions.length&&typeof d.react!=='function')return persist('REVIEW_REQUIRED',{reason:'INVALID_REACTIONS'});
+      const phases=['message',...(reactions.length?['reactions']:[]),...(prepared.poll?['poll']:[])];
       for(const phase of phases){
+        if(phase==='reactions'){
+          if(!snow(receipt.messageId))return persist('REVIEW_REQUIRED',{reason:'REACTION_MESSAGE_MISSING'});
+          const done=Array.isArray(receipt.reactionsDone)?receipt.reactionsDone.slice():[];
+          if(done.some(x=>!reactions.includes(x))||new Set(done).size!==done.length)return persist('REVIEW_REQUIRED',{reason:'INVALID_REACTION_RECEIPT'});
+          for(const emoji of reactions){
+            if(done.includes(emoji))continue;
+            if(!d.enabled(key,config))return persist('PARTIAL',{reason:'REACTIONS_PAUSED'});
+            if(d.now()>item.when+300000)return persist('REVIEW_REQUIRED',{reason:'REACTION_WINDOW_ENDED'});
+            if(d.throttleUntil()>d.now())return persist('RETRY_LATER',{nextAt:d.throttleUntil(),reason:'RATE_LIMIT'});
+            const attempts={...receipt.attempts},k='reaction:'+emoji;
+            attempts[k]=(attempts[k]||0)+1;
+            if(attempts[k]>3)return persist('REVIEW_REQUIRED',{reason:'REACTION_RETRY_LIMIT'});
+            // PUT @me is idempotent. Preserve the known main-message receipt before each request.
+            persist('PARTIAL',{phase:'reactions',attempts,reactionsDone:done.slice(),nextAt:0});
+            let response;
+            try{response=d.react(config,channelId,receipt.messageId,emoji);}
+            catch(e){response={status:503};}
+            if(response?.status===204){done.push(emoji);persist('PARTIAL',{reactionsDone:done.slice(),reason:null,nextAt:0});continue;}
+            if(response?.status===401)d.pause();
+            if(response?.status===429){
+              const sec=response.retryAfter;
+              if(typeof sec!=='number'||!Number.isFinite(sec)||sec<=0||sec>86400)return persist('REVIEW_REQUIRED',{reason:'INVALID_RATE_LIMIT_RESPONSE'});
+              const nextAt=d.now()+Math.max(1000,Math.ceil(sec*1000));d.setThrottle(nextAt);
+              return persist(nextAt>item.when+300000||attempts[k]>=3?'REVIEW_REQUIRED':'RETRY_LATER',{reason:'REACTION_RATE_LIMIT',nextAt});
+            }
+            if(response?.status>=500&&attempts[k]<3){
+              const nextAt=d.now()+2000;
+              return persist(nextAt>item.when+300000?'REVIEW_REQUIRED':'RETRY_LATER',{reason:'REACTION_RETRY',nextAt});
+            }
+            return persist('REVIEW_REQUIRED',{reason:'REACTION_HTTP_'+(Number.isInteger(response?.status)?response.status:0)});
+          }
+          continue;
+        }
         const field=phase==='message'?'messageId':'pollId';
         if(receipt[field]){if(!snow(receipt[field]))throw Error('INVALID_MESSAGE_ID');continue;}
         if(!d.enabled(key,config))return {key,state:'DISABLED',messageId:receipt.messageId||null};
@@ -68,7 +103,7 @@ function DiscordDelivery_(core,d){
         const s=result.status;
         if(s>=200&&s<300){
           if(!snow(result.id)||result.channelId!==channelId||result.authorId!==config.botId||(phase==='message'&&prepared.image&&result.attachmentCount!==1)||(phase==='poll'&&result.hasPoll!==true))return persist('REVIEW_REQUIRED',{reason:'RECEIPT_NOT_VERIFIED'});
-          persist(phase==='poll'||!prepared.poll?'SENT':'PARTIAL',{[field]:result.id,reason:null,nextAt:0});
+          persist(phase==='poll'||(!prepared.poll&&!reactions.length)?'SENT':'PARTIAL',{[field]:result.id,reason:null,nextAt:0});
           continue;
         }
         if(s===429){
@@ -100,7 +135,9 @@ function discordDeliveryService_(){
     return {enabled:p.getProperty('DISCORD_ENABLED')==='true',token:p.getProperty('DISCORD_BOT_TOKEN'),botId:p.getProperty('DISCORD_BOT_ID'),guildId:p.getProperty('DISCORD_GUILD_ID'),channels:JSON.parse(p.getProperty('DISCORD_CHANNEL_MAP')||'{}'),sheetId:p.getProperty('DISCORD_SHEET_ID')};
   }
   function call(c,path,method,payload,image){
-    if(!/^\/channels\/\d{15,22}(\/messages)?$/.test(path))throw Error('INVALID_PATH');
+    const regular=/^\/channels\/\d{15,22}(\/messages)?$/.test(path);
+    const reaction=method==='put'&&/^\/channels\/\d{15,22}\/messages\/\d{15,22}\/reactions\/(?:%[0-9A-F]{2}|[0-9*])+\/@me$/i.test(path);
+    if(!regular&&!reaction)throw Error('INVALID_PATH');
     const opts={method,headers:{Authorization:'Bot '+c.token},muteHttpExceptions:true,followRedirects:false,validateHttpsCertificates:true};
     if(payload){
       if(image){opts.payload={payload_json:JSON.stringify({...payload,attachments:[{id:0,filename:image.getName()}]}),'files[0]':image};}
@@ -143,9 +180,10 @@ function discordDeliveryService_(){
         if(!valid)throw Error('IMAGE_SIGNATURE_INVALID');
         imageHash=discordDeliveryHash_(bytes);
       }
-      return {message:out.message,poll:out.poll,image,digest:discordDeliveryHash_(JSON.stringify([out.message,out.poll,imageHash]))};
+      return {message:out.message,poll:out.poll,image,reactions:out.reactions,digest:discordDeliveryHash_(JSON.stringify([out.message,out.poll,imageHash,out.reactions]))};
     },
-    send:(c,id,body,image)=>call(c,'/channels/'+id+'/messages','post',body,image)
+    send:(c,id,body,image)=>call(c,'/channels/'+id+'/messages','post',body,image),
+    react:(c,id,messageId,emoji)=>{if(!discordChoiceEmoji_(emoji))throw Error('INVALID_REACTION');return call(c,'/channels/'+id+'/messages/'+messageId+'/reactions/'+encodeURIComponent(emoji)+'/@me','put');}
   });
 }
 // Private entry only; never expose as a browser RPC or install a trigger until integration review.

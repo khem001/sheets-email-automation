@@ -9,6 +9,7 @@ function fixture(format=2){
  f.prepare=()=>({message:{content:'fixture'},poll:format===2?{poll:{question:{text:'fixture'}}}:null,image:format===3?null:{file:'fixture'},digest:hash(f.source)});
  f.good=(n=4)=>({status:200,id:id(n),channelId,authorId:botId,attachmentCount:1,hasPoll:true});
  const d={lock:fn=>f.lock?fn():{state:'BUSY'},read:()=>f.record&&JSON.parse(JSON.stringify(f.record)),write:(k,r)=>{if(f.failWrite&&f.failWrite(r))throw Error('write failed');f.record=JSON.parse(JSON.stringify(r));f.writes.push(f.record);},now:()=>f.now,config:()=>f.config,throttleUntil:()=>f.throttle,setThrottle:n=>f.throttle=n,resolve:()=>f.item,enabled:()=>f.canSend,hash,prepare:()=>{f.loads++;return f.prepare();},channel:()=>{f.checks++;if(f.channelError)throw f.channelError;return f.channelOverride||{id:channelId,guild_id:guildId,type:0};},pause:()=>{f.paused=true;f.config.enabled=false;},send:(c,ch,b,img)=>{assert.equal(f.record.state,'SENDING');assert.equal(b.enforce_nonce,true);assert.ok(b.nonce.length<=25);f.sends.push({ch,b,img});const r=f.responses.shift();if(r instanceof Error)throw r;return r||f.good(f.sends.length+3);}};
+ f.reacts=[];f.reactionResponses=[];d.react=(c,ch,msg,emoji)=>{assert.equal(f.record.state,'PARTIAL');f.reacts.push({ch,msg,emoji});const x=f.reactionResponses.shift();if(x instanceof Error)throw x;return x||{status:204};};
  f.run=()=>factory({},d).dispatch(key);return f;
 }
 let n=0;function test(name,fn){fn();console.log('PASS '+name);n++;}
@@ -62,4 +63,12 @@ test('delivery forwards suppression flag and attached image',()=>{
  assert.equal(f.run().state,'SENT');assert.equal(f.sends[0].b.flags,4);assert.ok(f.sends[0].img);assert.equal(f.sends[0].b.content,'<https://example.com>');
 });
 
+
+function reactionFixture(format=2){const f=fixture(format),old=f.prepare;f.prepare=()=>({...old(),reactions:['🇦','🇧']});return f;}
+test('reactions only on main post before poll',()=>{const f=reactionFixture(),r=f.run();assert.equal(r.state,'SENT');assert.equal(r.reactionsDone.join(','),'🇦,🇧');assert.equal(f.sends.length,2);assert.ok(f.reacts.every(x=>x.msg===r.messageId));});
+test('type1 reactions completed before sent',()=>{const f=reactionFixture(1);assert.equal(f.run().state,'SENT');assert.equal(f.sends.length,1);assert.equal(f.reacts.length,2);});
+test('reaction 429 resumes remaining options without duplicate main',()=>{const f=reactionFixture();f.reactionResponses=[{status:204},{status:429,retryAfter:1}];assert.equal(f.run().state,'RETRY_LATER');assert.equal(f.sends.length,1);f.now+=1000;assert.equal(f.run().state,'SENT');assert.equal(f.sends.length,2);assert.equal(f.reacts.map(x=>x.emoji).join(','),'🇦,🇧,🇧');});
+test('reaction timeout idempotent retry',()=>{const f=reactionFixture();f.reactionResponses=[new Error('timeout')];assert.equal(f.run().state,'RETRY_LATER');f.now+=2000;assert.equal(f.run().state,'SENT');assert.equal(f.sends.length,2);assert.equal(f.reacts.map(x=>x.emoji).join(','),'🇦,🇦,🇧');});
+test('reaction forbidden preserves main and stops poll',()=>{const f=reactionFixture();f.reactionResponses=[{status:403}];assert.equal(f.run().state,'REVIEW_REQUIRED');assert.equal(f.record.messageId,id(4));f.run();assert.equal(f.sends.length,1);});
+test('reaction receipt crash reuses original message',()=>{const f=reactionFixture();f.failWrite=r=>r.reactionsDone?.length===1;assert.throws(()=>f.run());f.failWrite=null;assert.equal(f.run().state,'SENT');assert.equal(f.sends.length,2);assert.equal(f.reacts.map(x=>x.emoji).join(','),'🇦,🇦,🇧');});
 console.log(n+'/'+n+' passed');
