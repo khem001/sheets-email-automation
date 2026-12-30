@@ -20,6 +20,26 @@ function CommunityDiscordReadModel_(d){
   function history(p){
     return Object.keys(p).filter(k=>k.startsWith('DC_RECEIPT_')).map(k=>receipt(p[k])).filter(Boolean).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
   }
+  // Read-only projection of the current calendar; history counters remain independent.
+  function overview(p,force){
+    const configured=!!get(p,'DISCORD_SHEET_ID'),enabled=get(p,'DISCORD_ENABLED')==='true',now=Date.now();
+    const empty={configured,enabled,available:false,tab:'',counts:null,rooms:[],next:null,errors:0};
+    if(!configured)return empty;
+    let data;try{data=d.calendar(force===true);}catch(e){return {...empty,unavailable:true};}
+    const counts={sent:0,pending:0,ready:0,error:0,cancelled:0,review:0},byRoom=Object.fromEntries(roles.map(role=>[role,{role,total:0,sent:0}]));let next=null;
+    for(const item of data.items){
+      const r=receipt(p[d.receiptKey(item.key)]),state=r?.state||'PENDING';let k;
+      if(state==='SENT')k='sent';else if(['SENDING','PARTIAL','REVIEW_REQUIRED'].includes(state))k='review';
+      else if(['REJECTED','EXPIRED'].includes(state))k='error';
+      else if(state==='RETRY_LATER')k='pending';
+      else if(!item.enabled)k='cancelled';else if(item.when<now-300000)k='error';else k='pending';
+      counts[k]++;
+      const room=byRoom[item.channel];if(room){room.total++;if(k==='sent')room.sent++;}
+      // Next planned post, not a guarantee of trigger or delivery.
+      if(item.enabled&&state==='PENDING'&&item.when>=now&&(!next||item.when<next.when))next={title:item.title,when:item.when,channel:item.channel};
+    }
+    return {configured,enabled,available:true,tab:data.tab,counts,rooms:Object.values(byRoom),next,errors:data.errors.length,total:data.items.length};
+  }
   function read(view,force){
     d.authorize();
     const p=d.properties();
@@ -27,7 +47,7 @@ function CommunityDiscordReadModel_(d){
     if(view==='dashboard'||view==='history'){
       const rows=history(p),counts={sent:0,review:0,other:0};
       for(const r of rows){if(r.state==='SENT')counts.sent++;else if(['SENDING','PARTIAL','REVIEW_REQUIRED'].includes(r.state))counts.review++;else counts.other++;}
-      return view==='dashboard'?{counts,total:rows.length,configured:!!get(p,'DISCORD_SHEET_ID')}:{items:rows.slice(0,100),total:rows.length};
+      return view==='dashboard'?{counts,total:rows.length,configured:!!get(p,'DISCORD_SHEET_ID'),plan:overview(p,force)}:{items:rows.slice(0,100),total:rows.length};
     }
     if(view==='calendar'){
       if(!get(p,'DISCORD_SHEET_ID'))return {connected:false,items:[],errors:[]};

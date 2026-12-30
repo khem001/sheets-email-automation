@@ -16,7 +16,7 @@ const html=fs.readFileSync(path.join(build(),'Manager.html'),'utf8');
   const clone=x=>JSON.parse(JSON.stringify(x));
   const responses={
    managerState:(view)=>view==='dashboard'?{connected:false,tabs:[],usage:{accepted24h:0,checkedAt:Date.now()}}:view==='recipients'?{tabs:[],items:[],total:0,offset:0,size:50}:view==='editor'?{message:{subject:'Fixture Email',body:'Fixture content'},assets:[],attachments:[]}:{tabs:[],detached:[],readiness:{senderReady:true,account:'owner@example.invalid',tabs:[],queue:{pending:0}}},
-   communityDiscordGetState:(view)=>view==='dashboard'?{configured:true,counts:{sent:1,review:0,other:0}}:view==='settings'?f.settings:view==='history'?{total:1,items:[{state:'SENT',messageId:'323456789012345678',updatedAt:Date.now()}]}:{connected:!f.disconnected,tab:'Fixture calendar',errors:[],items:f.disconnected?[]:f.items},
+   communityDiscordGetState:(view)=>view==='dashboard'?{configured:true,counts:{sent:1,review:0,other:0},plan:{configured:true,available:true,enabled:false,tab:'Fixture calendar',total:2,counts:{sent:1,pending:1,error:0,cancelled:0,review:0},rooms:[{role:'GENERAL',total:1,sent:0},{role:'ACTIVITY',total:1,sent:1}],next:f.items[0],errors:0}}:view==='settings'?f.settings:view==='history'?{total:1,items:[{state:'SENT',messageId:'323456789012345678',updatedAt:Date.now()}]}:{connected:!f.disconnected,tab:'Fixture calendar',errors:[],items:f.disconnected?[]:f.items},
    discordSetPostEnabled:(key,enabled)=>{f.items.find(i=>i.key===key).enabled=enabled;return {key,enabled};},
    communityDiscordSetHistorySource:(id)=>{f.settings.historySheetId=id;return {id};},
    communityDiscordSetPoll:(hours,multiselect,reactionHours)=>{f.settings.poll={hours,multiselect};f.settings.reaction={hours:reactionHours};return {...f.settings.poll,reactionHours};},
@@ -45,7 +45,7 @@ const html=fs.readFileSync(path.join(build(),'Manager.html'),'utf8');
  const count=async name=>(await calls()).filter(c=>c.name===name).length;
  try{
   await page.goto('https://community.test/');
-  await visible('#dashboard');await idle('#dashboard');await page.getByText('Discord — ประวัติที่บันทึกไว้').waitFor();
+  await visible('#dashboard');await idle('#dashboard');await page.locator('#dcOverviewNext').getByText('Future topic',{exact:true}).waitFor();assert.equal(await page.locator('#dcOverviewMetrics .metric').count(),4);assert.equal(await page.locator('#dcOverviewRooms .tabbar').count(),4);assert.equal(await page.locator('#dcOverviewRate').textContent(),'50%');assert.equal(await page.locator('#dashboard .dashboard-module').count(),2);assert.equal(await page.locator('#dashboard .dashboard-module').nth(0).locator('.chartgrid>.panel').count(),2);assert.equal(await page.locator('#dashboard .dashboard-module').nth(1).locator('.chartgrid>.panel').count(),2);
   assert.equal(await nav('recipients').count(),0);assert.equal(await nav('dcCalendar').count(),0);pass('shared dashboard and collapsed module navigation');
   await nav('email').click();await visible('#recipients');await idle('#recipients');await page.getByText('ไม่พบรายชื่อ',{exact:true}).waitFor();
   assert.equal(await nav('dcCalendar').count(),0);assert.equal(await nav('editor').count(),1);pass('Email recipients uses legacy RPC and reveals Email submenu');
