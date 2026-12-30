@@ -32,7 +32,7 @@ function installCommunityUiV9_(){
     if(discord)for(const key of ['dcCalendar','dcPosts','dcHistory','dcSettings'])item(root,key,key==='dcSettings'?'Settings':roots[key],()=>show(key),'community-sub'+(active===key?' active':''));
   }
   for(const id of ['dcCalendar','dcPosts','dcHistory','dcSettings'])sections[id]=$(id+'Body');
-  $('emailHomeLogo').append(logo('gmail'));$('discordHomeLogo').append(logo('discord'));renderSummary(null,true);
+  $('emailHomeLogo').append(logo('gmail'));$('discordHomeLogo').append(logo('discord'));
   const overviewLabels={sent:'ส่งสำเร็จ',pending:'รอโพสต์',error:'ผิดพลาด',cancelled:'ระงับโพสต์',review:'ต้องตรวจสอบ'};
   const overviewColors={sent:'#188466',pending:'#6941c6',error:'#ad4859',cancelled:'#b6b3c1',review:'#b87927'};
   function renderSummary(data,loading=false){
@@ -177,6 +177,7 @@ function installCommunityUiV9_(){
     connection.hidden=isSending;$('automation').hidden=!isSending;connBtn.classList.toggle('active',!isSending);sendBtn.classList.toggle('active',isSending);setting=isSending?'automation':'trigger';
     if(reload)load();
   }
+  renderSummary(null,true);
   return {show:showCommunity,load:loadCommunity,showEmailSetting,renderEmailStatus};
 }
 const communityUi=installCommunityUiV9_();
