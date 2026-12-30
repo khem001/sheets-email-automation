@@ -15,7 +15,7 @@ function CommunityDiscordReadModel_(d){
     const hours=Number(get(p,'DISCORD_POLL_HOURS')||24),reactionHours=Number(get(p,'DISCORD_REACTION_HOURS')||24);
     const timer=parse(get(p,'DISCORD_SCHEDULER_TIMER_V9'));
     const timers=d.timers();
-    return {configured:!!get(p,'DISCORD_BOT_TOKEN'),botName:get(p,'DISCORD_BOT_NAME').slice(0,100),guildId:isId(get(p,'DISCORD_GUILD_ID'))?get(p,'DISCORD_GUILD_ID'):'',channels,sheetId:/^[A-Za-z0-9_-]{10,180}$/.test(get(p,'DISCORD_SHEET_ID'))?get(p,'DISCORD_SHEET_ID'):'',enabled:get(p,'DISCORD_ENABLED')==='true',schedulerError:!!get(p,'DISCORD_SCHEDULER_ERROR'),poll:{hours:Number.isInteger(hours)&&hours>=1&&hours<=168?hours:24,multiselect:get(p,'DISCORD_POLL_MULTI')==='true'},reaction:{hours:Number.isInteger(reactionHours)&&reactionHours>=1&&reactionHours<=168?reactionHours:24},trigger:{count:timers.length,ready:timers.length===1&&timers[0]===timer.id,nextAt:Number.isFinite(timer.at)&&timers.includes(timer.id)?timer.at:null}};
+    return {configured:!!get(p,'DISCORD_BOT_TOKEN'),botName:get(p,'DISCORD_BOT_NAME').slice(0,100),guildId:isId(get(p,'DISCORD_GUILD_ID'))?get(p,'DISCORD_GUILD_ID'):'',channels,sheetId:/^[A-Za-z0-9_-]{10,180}$/.test(get(p,'DISCORD_SHEET_ID'))?get(p,'DISCORD_SHEET_ID'):'',historySheetId:/^[A-Za-z0-9_-]{10,180}$/.test(get(p,'DISCORD_HISTORY_SHEET_ID'))?get(p,'DISCORD_HISTORY_SHEET_ID'):'',enabled:get(p,'DISCORD_ENABLED')==='true',schedulerError:!!get(p,'DISCORD_SCHEDULER_ERROR'),poll:{hours:Number.isInteger(hours)&&hours>=1&&hours<=168?hours:24,multiselect:get(p,'DISCORD_POLL_MULTI')==='true'},reaction:{hours:Number.isInteger(reactionHours)&&reactionHours>=1&&reactionHours<=168?reactionHours:24},trigger:{count:timers.length,ready:timers.length===1&&timers[0]===timer.id,nextAt:Number.isFinite(timer.at)&&timers.includes(timer.id)?timer.at:null}};
   }
   function history(p){
     return Object.keys(p).filter(k=>k.startsWith('DC_RECEIPT_')).map(k=>receipt(p[k])).filter(Boolean).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
@@ -45,7 +45,7 @@ function CommunityDiscordReadModel_(d){
 function communityDiscordGetState(view,force){
   return CommunityDiscordReadModel_({
     authorize:discordCalendarOwner_,
-    properties:()=>PropertiesService.getScriptProperties().getProperties(),
+    properties:()=>{const p=PropertiesService.getScriptProperties();return view==='settings'?p.getProperties():discordHistoryStore_(p).snapshot();},
     timers:()=>discordSchedulerTimer_().own().map(t=>t.id),
     calendar:refresh=>discordReadCalendar(refresh),
     receiptKey:discordDeliveryReceiptKey_
@@ -64,5 +64,131 @@ function communityDiscordSetPoll(hours,multiselect,reactionHours){
     p.setProperties(updates,false);
     const saved=Number(p.getProperty('DISCORD_REACTION_HOURS')||24);
     return {hours,multiselect,reactionHours:valid(saved)?saved:24};
+  });
+}
+
+
+/** One authoritative Discord ledger. Existing property receipts remain readable.
+ * No automatic deletion, no resend on storage failure, no token/member identities.
+ * All callers that write are already serialized by the script lock. */
+function DiscordHistoryLedger_(d){
+  const rows=d.rows(),max=10000,keyOf=d.keyOf;
+  if(!Array.isArray(rows)||rows.length>max)throw Error('HISTORY_CAPACITY_REVIEW');
+  const index=new Map();
+  function decode(pair){
+    if(!Array.isArray(pair)||typeof pair[0]!=='string'||typeof pair[1]!=='string'||pair[1].length>45000)throw Error('HISTORY_ROW_INVALID');
+    let r;try{r=JSON.parse(pair[1]);}catch(e){throw Error('HISTORY_ROW_INVALID');}
+    if(!r||typeof r.key!=='string'||keyOf(r.key)!==pair[0]||!['SENT','SENDING','PARTIAL','REVIEW_REQUIRED','RETRY_LATER','REJECTED','EXPIRED'].includes(r.state))throw Error('HISTORY_ROW_INVALID');
+    return r;
+  }
+  function proof(list){return d.hash(JSON.stringify(list));}
+  if(d.proof()!==proof(rows))throw Error('HISTORY_INTEGRITY_REVIEW');
+  for(let i=0;i<rows.length;i++){
+    decode(rows[i]);if(index.has(rows[i][0]))throw Error('HISTORY_DUPLICATE_KEY');index.set(rows[i][0],i);
+  }
+  function compatible(old,r){
+    if(!old)return;
+    if(old.key!==r.key||['signature','messageId','pollId'].some(k=>old[k]&&old[k]!==r[k])||old.state==='SENT'&&r.state!=='SENT')throw Error('HISTORY_LEGACY_CONFLICT');
+  }
+  function read(key){
+    const k=keyOf(key),i=index.get(k),legacy=d.legacy(k);
+    if(i===undefined)return legacy?JSON.parse(legacy):null;
+    const r=decode(rows[i]);compatible(legacy?JSON.parse(legacy):null,r);return r;
+  }
+  function snapshot(props){
+    const out={...props};
+    for(const [k,i] of index){
+      const r=decode(rows[i]);compatible(out[k]?JSON.parse(out[k]):null,r);out[k]=rows[i][1];
+    }
+    return out;
+  }
+  function write(key,r){
+    const k=keyOf(key),pair=[k,JSON.stringify(r)];decode(pair);
+    compatible(read(key),r);
+    let i=index.get(k);
+    if(i===undefined){i=rows.length;if(i>=max)throw Error('HISTORY_CAPACITY_REVIEW');}
+    d.write(i+2,pair,r);
+    // The proof is advanced only after an acknowledged and verified Sheets write.
+    // If execution stops between these operations, the next read fails closed.
+    const next=rows.slice();next[i]=pair;
+    d.setProof(proof(next));
+    rows[i]=pair;index.set(k,i);
+  }
+  return {read,snapshot,write};
+}
+function discordHistoryHeaders_(){
+  return {
+    'Discord History':['Receipt Key','Receipt JSON','Updated At','Status','Server ID','Channel ID','Message ID','Poll ID'],
+    'Activity Results':['Receipt Key','Observed At','Participants','Reaction','Poll','Overlap','Result JSON'],
+    'System Logs':['Receipt Key','Updated At','State','Reason']
+  };
+}
+function discordHistoryPrivateBook_(id){
+  const f=DriveApp.getFileById(id),owner=f.getOwner(),me=Session.getEffectiveUser().getEmail();
+  if(!owner||!me||owner.getEmail().toLowerCase()!==me.toLowerCase()||f.getSharingAccess()!==DriveApp.Access.PRIVATE||f.getEditors().some(u=>u.getEmail().toLowerCase()!==me.toLowerCase())||f.getViewers().length)throw Error('HISTORY_PRIVATE_FILE_REQUIRED');
+  return SpreadsheetApp.openById(id);
+}
+function discordHistoryTabs_(book,create){
+  const tabs={},headers=discordHistoryHeaders_();
+  for(const name of Object.keys(headers)){
+    let tab=book.getSheetByName(name);
+    if(!tab&&create){tab=book.insertSheet(name);tab.getRange(1,1,1,headers[name].length).setValues([headers[name]]);tab.setFrozenRows(1);}
+    if(!tab||JSON.stringify(tab.getRange(1,1,1,headers[name].length).getValues()[0])!==JSON.stringify(headers[name]))throw Error('HISTORY_SCHEMA_REVIEW');
+    tabs[name]=tab;
+  }
+  return tabs;
+}
+function discordHistoryStore_(p){
+  const id=p.getProperty('DISCORD_HISTORY_SHEET_ID'),legacy=k=>p.getProperty(k);
+  if(!id)return {read:key=>JSON.parse(legacy(discordDeliveryReceiptKey_(key))||'null'),write:(key,r)=>p.setProperty(discordDeliveryReceiptKey_(key),JSON.stringify(r)),snapshot:()=>p.getProperties()};
+  let ledger;
+  function get(){
+    if(ledger)return ledger;
+    const book=discordHistoryPrivateBook_(id),tabs=discordHistoryTabs_(book,false),history=tabs['Discord History'];
+    ledger=DiscordHistoryLedger_({
+      rows:()=>{const n=history.getLastRow()-1;if(n<0||n>10000)throw Error('HISTORY_CAPACITY_REVIEW');return n?history.getRange(2,1,n,2).getValues():[];},
+      hash:discordDeliveryHash_,keyOf:discordDeliveryReceiptKey_,legacy,proof:()=>p.getProperty('DISCORD_HISTORY_PROOF_V1'),setProof:v=>p.setProperty('DISCORD_HISTORY_PROOF_V1',v),
+      write:(row,pair,r)=>{
+        const snap=r.resultJob?.state==='READY'?r.resultJob.snapshot:null,reason=r.resultJob?.state==='REVIEW'?r.resultJob.reason:r.reason;
+        const projections={
+          'Discord History':[...pair,r.updatedAt||0,r.state,r.guildId||r.resultSpec?.guildId||'',r.channelId||'',r.messageId||'',r.pollId||''],
+          'Activity Results':snap?[pair[0],snap.observedAt,snap.participants,snap.reactionParticipants,snap.pollParticipants,snap.overlap,JSON.stringify(snap)]:[],
+          'System Logs':reason?[pair[0],r.updatedAt||0,r.resultJob?.state==='REVIEW'?'RESULT_REVIEW':r.state,String(reason).slice(0,100)]:[]
+        };
+        const requests=[];
+        for(const [name,tab] of Object.entries(tabs)){
+          if(tab.getMaxRows()<row)requests.push({appendDimension:{sheetId:tab.getSheetId(),dimension:'ROWS',length:Math.max(100,row-tab.getMaxRows())}});
+          const width=discordHistoryHeaders_()[name].length,values=Array.from({length:width},(_,i)=>{const v=projections[name][i];return v===undefined?{}:{userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:String(v)}};});
+          requests.push({updateCells:{range:{sheetId:tab.getSheetId(),startRowIndex:row-1,endRowIndex:row,startColumnIndex:0,endColumnIndex:width},rows:[{values}],fields:'userEnteredValue'}});
+        }
+        Sheets.Spreadsheets.batchUpdate({requests},id);
+        const checked=Sheets.Spreadsheets.Values.get(id,"'Discord History'!A"+row+":B"+row,{valueRenderOption:'UNFORMATTED_VALUE'}).values?.[0];
+        if(JSON.stringify(checked)!==JSON.stringify(pair))throw Error('HISTORY_WRITE_VERIFY_REQUIRED');
+      }
+    });
+    return ledger;
+  }
+  return {read:key=>get().read(key),write:(key,r)=>get().write(key,r),snapshot:()=>get().snapshot(p.getProperties())};
+}
+function communityDiscordSetHistorySource(id){
+  discordCalendarOwner_();
+  if(typeof id!=='string'||!/^[A-Za-z0-9_-]{10,180}$/.test(id))throw Error('HISTORY_INVALID_ID');
+  return discordSchedulerLock_(()=>{
+    const p=PropertiesService.getScriptProperties();
+    if(p.getProperty('DISCORD_ENABLED')==='true')throw Error('หยุดโพสต์ก่อนเชื่อมไฟล์ประวัติ');
+    if(id===p.getProperty('DISCORD_SHEET_ID')||registeredTabs_(p.getProperties()).some(t=>t.id===id))throw Error('เลือกไฟล์ประวัติแยกจากปฏิทินและชีต Email');
+    const prior=p.getProperty('DISCORD_HISTORY_SHEET_ID');
+    if(prior&&prior!==id)throw Error('ไฟล์ประวัติมีหลักฐานเดิมแล้ว ต้องตรวจการย้ายก่อนเปลี่ยน');
+    const book=discordHistoryPrivateBook_(id);
+    if(prior){discordHistoryStore_(p).snapshot();return {id,title:book.getName()};}
+    // Check existing tabs before creating anything; never adopt unknown historical records.
+    for(const [name,header] of Object.entries(discordHistoryHeaders_())){
+      const t=book.getSheetByName(name);
+      if(t&&(t.getLastRow()>1||JSON.stringify(t.getRange(1,1,1,header.length).getValues()[0])!==JSON.stringify(header)))throw Error('HISTORY_SCHEMA_REVIEW');
+    }
+    discordHistoryTabs_(book,true);
+    SpreadsheetApp.flush();
+    p.setProperties({DISCORD_HISTORY_SHEET_ID:id,DISCORD_HISTORY_PROOF_V1:discordDeliveryHash_('[]')},false);
+    return {id,title:book.getName()};
   });
 }

@@ -132,6 +132,7 @@ function discordSetCalendarSource(id){
   const l=LockService.getScriptLock();if(!l.tryLock(5000))throw Error('ระบบกำลังบันทึก');
   let data;
   try{
+    if(id===PropertiesService.getScriptProperties().getProperty('DISCORD_HISTORY_SHEET_ID'))throw Error('HISTORY_SOURCE_CONFLICT');
     data=discordCalendarReader_().read(id,Date.now());
     PropertiesService.getScriptProperties().setProperties({DISCORD_SHEET_ID:id,DISCORD_ENABLED:'false'});
   }catch(e){throw Error('ไม่สามารถเชื่อมชีตหรืออ่านแท็บเดือนปัจจุบันได้');}finally{l.releaseLock();}
@@ -147,8 +148,8 @@ function discordSetPostEnabled(key,enabled){
     // Owner-only opt-out mutation. No Sheets/Drive calls on each checkbox click.
     // Durable receipt states lock items that may already have been delivered.
     if(typeof key!=='string'||!key.startsWith(id+'|')||! /^[A-Za-z0-9_-]{10,180}$/.test(key.slice(id.length+1)))throw Error('รหัสโพสต์ไม่ถูกต้อง');
-    const raw=p.getProperty(discordDeliveryReceiptKey_(key));
-    if(raw){const receipt=JSON.parse(raw);if(receipt.messageId||receipt.pollId||['SENT','SENDING','REVIEW_REQUIRED','PARTIAL'].includes(receipt.state))throw Error('โพสต์นี้มีหลักฐานการส่งแล้วหรืออยู่ระหว่างตรวจสอบ');}
+    const receipt=discordHistoryStore_(p).read(key);
+    if(receipt){if(receipt.messageId||receipt.pollId||['SENT','SENDING','REVIEW_REQUIRED','PARTIAL'].includes(receipt.state))throw Error('โพสต์นี้มีหลักฐานการส่งแล้วหรืออยู่ระหว่างตรวจสอบ');}
     const k=discordCalendarOptOutKey_(key);
     if(enabled)p.deleteProperty(k);else p.setProperty(k,'1');
   }finally{l.releaseLock();}

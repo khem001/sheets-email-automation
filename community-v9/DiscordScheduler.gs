@@ -83,7 +83,7 @@ function discordSchedulerLock_(fn){
 }
 function discordSchedulerSnapshot_(p,now){
   const id=p.getProperty('DISCORD_SHEET_ID');if(!id)throw Error('SHEET_NOT_CONFIGURED');
-  const data=discordCalendarReader_().read(id,now),snapshot=p.getProperties();
+  const data=discordCalendarReader_().read(id,now),snapshot=discordHistoryStore_(p).snapshot();
   if(snapshot.DISCORD_SHEET_ID!==id)throw Error('SHEET_CONFIGURATION_CHANGED');
   return DiscordSchedulerBuildSnapshot_(data,snapshot,id,discordDeliveryReceiptKey_,discordDeliveryHash_);
 }
