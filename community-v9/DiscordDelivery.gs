@@ -35,7 +35,7 @@ function DiscordDelivery_(core,d){
       }catch(e){return persist(receipt&&receipt.messageId?'REVIEW_REQUIRED':'REJECTED',{reason:'SOURCE_INVALID_OR_UNAVAILABLE'});}
       const signature=d.hash(JSON.stringify([key,item.when,item.format,channelId,config.guildId,config.botId,prepared.digest]));
       if(receipt&&receipt.signature!==signature)return persist('REVIEW_REQUIRED',{reason:'SOURCE_OR_DESTINATION_CHANGED'});
-      if(!receipt)receipt={key,signature,channelId,when:item.when,format:item.format,attempts:{message:0,poll:0}};
+      if(!receipt)receipt={key,signature,channelId,when:item.when,format:item.format,attempts:{message:0,poll:0},resultSpec:item.channel==='ACTIVITY'&&Array.isArray(prepared.reactions)?{version:1,emojis:prepared.reactions.slice(),poll:!!prepared.poll}:null};
       if(receipt.channelId!==channelId||!receipt.attempts||typeof receipt.attempts!=='object')throw Error('INVALID_RECEIPT');
       let channel;
       try{channel=d.channel(config,channelId);}catch(e){
@@ -206,4 +206,137 @@ function discordReadDocLinks_(body){
   // Never apply offsets to a different text representation.
   if(runs.length&&flat!==text)throw Error('DOC_LINK_OFFSET_MISMATCH');
   return {text,linkRuns:runs};
+}
+
+
+/** Owner preview of one delivered Activity; read-only. Aggregate unique humans, never persist voter IDs. */
+function DiscordActivityResultReader_(d){
+  const snow=x=>typeof x==='string'&&/^\d{15,22}$/.test(x);
+  const int=x=>Number.isSafeInteger(x)&&x>=0;
+  const emojiKey=x=>String(x).replace(/\uFE0F/g,'');
+  function collect(receipt,botId,now){
+    if(!receipt||receipt.state!=='SENT'||!snow(receipt.messageId)||!snow(receipt.channelId)||!snow(botId))throw Error('RESULT_RECEIPT_REQUIRED');
+    const spec=receipt.resultSpec;
+    if(!spec||spec.version!==1||!Array.isArray(spec.emojis)||spec.emojis.length>10||spec.emojis.some(e=>typeof e!=='string'||!e||e.length>64)||new Set(spec.emojis.map(emojiKey)).size!==spec.emojis.length||typeof spec.poll!=='boolean'||spec.poll!==(receipt.format===2))throw Error('RESULT_SPEC_REQUIRED');
+    if(!spec.emojis.length&&!spec.poll)return {status:'NOT_APPLICABLE'};
+    if(spec.poll&&!snow(receipt.pollId))throw Error('RESULT_POLL_REQUIRED');
+    const main=d.message(receipt.channelId,receipt.messageId);
+    function verify(msg,id){
+      if(!msg||msg.id!==id||msg.channel_id!==receipt.channelId||msg.author?.id!==botId)throw Error('RESULT_MESSAGE_MISMATCH');
+    }
+    verify(main,receipt.messageId);
+    const posted=Date.parse(main.timestamp);
+    if(!Number.isFinite(posted)||posted<receipt.when-1000||posted>receipt.when+300000)throw Error('RESULT_MESSAGE_TIME_MISMATCH');
+    let pollMsg=null,poll=null;
+    if(spec.poll){
+      pollMsg=d.message(receipt.channelId,receipt.pollId);verify(pollMsg,receipt.pollId);
+      poll=pollMsg.poll;
+      if(!poll||!Array.isArray(poll.answers)||poll.answers.length<2||poll.answers.length>10)throw Error('RESULT_POLL_UNAVAILABLE');
+      const expiry=Date.parse(poll.expiry);
+      if(!Number.isFinite(expiry))throw Error('RESULT_POLL_EXPIRY_UNKNOWN');
+      if(now<expiry||poll.results?.is_finalized!==true)return {status:'WAITING',notBefore:expiry};
+    }else if(now<posted+86400000)return {status:'WAITING',notBefore:posted+86400000};
+    const union=new Set(),reactionUsers=new Set(),pollUsers=new Set(),reactions=[],answers=[];
+    let requests=0;
+    function people(load,expected){
+      if(!int(expected)||expected>2000)throw Error('RESULT_COUNT_LIMIT');
+      const all=new Set(),humans=new Set();let after='';
+      while(all.size<expected){
+        if(++requests>80)throw Error('RESULT_REQUEST_LIMIT');
+        const page=load(after);
+        if(!Array.isArray(page)||page.length>100||!page.length)throw Error('RESULT_PAGE_INCOMPLETE');
+        let last=after;
+        for(const u of page){
+          if(!snow(u?.id)||all.has(u.id)||after&&BigInt(u.id)<=BigInt(after)||u.bot!==undefined&&typeof u.bot!=='boolean')throw Error('RESULT_PAGE_INVALID');
+          all.add(u.id);
+          if(!last||BigInt(u.id)>BigInt(last))last=u.id;
+          if(u.bot!==true&&u.id!==botId)humans.add(u.id);
+        }
+        if(all.size>expected||page.length<100&&all.size<expected||last===after)throw Error('RESULT_COUNT_CHANGED');
+        after=last;
+      }
+      return humans;
+    }
+    const raw=main.reactions===undefined?[]:main.reactions;
+    if(!Array.isArray(raw))throw Error('RESULT_REACTIONS_UNAVAILABLE');
+    function reactionShape(msg){
+      const list=msg.reactions===undefined?[]:msg.reactions;
+      if(!Array.isArray(list))throw Error('RESULT_REACTIONS_UNAVAILABLE');
+      return spec.emojis.map(emoji=>{
+        const matches=list.filter(x=>!x.emoji?.id&&emojiKey(x.emoji?.name)===emojiKey(emoji));
+        if(matches.length>1)throw Error('RESULT_REACTION_AMBIGUOUS');
+        if(!matches.length)return {emoji,name:emoji,normal:0,burst:0};
+        const x=matches[0],normal=x.count_details?.normal,burst=x.count_details?.burst;
+        if(!int(normal)||!int(burst)||!int(x.count)||normal+burst!==x.count)throw Error('RESULT_REACTION_COUNT_UNKNOWN');
+        return {emoji,name:x.emoji.name,normal,burst};
+      });
+    }
+    const shape=reactionShape(main);
+    for(const r of shape){
+      const selected=new Set();
+      for(const [type,n] of [[0,r.normal],[1,r.burst]]){
+        for(const id of people(after=>d.reactors(receipt.channelId,receipt.messageId,r.name,type,after),n))selected.add(id);
+      }
+      selected.forEach(id=>{reactionUsers.add(id);union.add(id);});
+      reactions.push({emoji:r.emoji,count:selected.size});
+    }
+    if(poll){
+      const counts=poll.results.answer_counts;
+      if(!Array.isArray(counts)||counts.some(x=>!Number.isInteger(x?.id)||!int(x.count))||new Set(counts.map(x=>x.id)).size!==counts.length)throw Error('RESULT_POLL_COUNTS_UNKNOWN');
+      const ids=poll.answers.map(a=>a.answer_id);
+      if(ids.some(x=>!Number.isInteger(x)||x<=0)||new Set(ids).size!==ids.length||counts.some(x=>!ids.includes(x.id)))throw Error('RESULT_POLL_ANSWERS_INVALID');
+      for(const a of poll.answers){
+        const n=counts.find(x=>x.id===a.answer_id)?.count||0;
+        const voters=people(after=>d.voters(receipt.channelId,receipt.pollId,a.answer_id,after),n);
+        voters.forEach(id=>{pollUsers.add(id);union.add(id);});
+        answers.push({answerId:a.answer_id,text:String(a.poll_media?.text||'').slice(0,55),emoji:String(a.poll_media?.emoji?.name||'').slice(0,64),count:voters.size});
+      }
+    }
+    // A changed reaction tally invalidates this snapshot; do not convert failure to zero.
+    const finalMain=d.message(receipt.channelId,receipt.messageId);verify(finalMain,receipt.messageId);
+    if(JSON.stringify(reactionShape(finalMain))!==JSON.stringify(shape))throw Error('RESULT_COUNT_CHANGED');
+    return {status:'READY',participants:union.size,reactionParticipants:reactionUsers.size,pollParticipants:pollUsers.size,overlap:reactionUsers.size+pollUsers.size-union.size,reactions,answers,observedAt:d.now()};
+  }
+  return {collect};
+}
+function communityDiscordReadActivityResult(key){
+  discordCalendarOwner_();
+  const p=PropertiesService.getScriptProperties(),sheet=p.getProperty('DISCORD_SHEET_ID');
+  if(!sheet||typeof key!=='string'||!key.startsWith(sheet+'|')||!/^[A-Za-z0-9_-]{10,180}$/.test(key.slice(sheet.length+1)))throw Error('RESULT_INVALID_KEY');
+  const receipt=JSON.parse(p.getProperty(discordDeliveryReceiptKey_(key))||'null');
+  if(!receipt||receipt.key!==key||receipt.state!=='SENT'||!Number.isFinite(receipt.when)||!receipt.resultSpec)throw Error('RESULT_RECEIPT_REQUIRED');
+  const token=p.getProperty('DISCORD_BOT_TOKEN'),botId=p.getProperty('DISCORD_BOT_ID'),channelId=JSON.parse(p.getProperty('DISCORD_CHANNEL_MAP')||'{}').ACTIVITY;
+  if(!token||!/^\d{15,22}$/.test(botId||'')||channelId!==receipt.channelId)throw Error('RESULT_DESTINATION_CHANGED');
+  // Resolve the original scheduled month, not today's month; locate the current cells again.
+  const calendar=discordCalendarReader_({preview:true,refresh:true}).read(sheet,receipt.when);
+  const item=calendar.items.find(i=>i.key===key);
+  if(!item||item.channel!=='ACTIVITY'||item.when!==receipt.when||item.format!==receipt.format||item.resultTarget?.status!=='READY')throw Error('RESULT_LAYOUT_REVIEW_REQUIRED');
+  const start=Date.now();
+  function get(path){
+    if(Date.now()-start>45000)throw Error('RESULT_READ_TIMEOUT');
+    if(Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0)>Date.now())throw Error('RESULT_RATE_LIMIT');
+    if(p.getProperty('DISCORD_BOT_ID')!==botId||p.getProperty('DISCORD_BOT_TOKEN')!==token||p.getProperty('DISCORD_SHEET_ID')!==sheet)throw Error('RESULT_CONFIGURATION_CHANGED');
+    const r=UrlFetchApp.fetch('https://discord.com/api/v10'+path,{method:'get',headers:{Authorization:'Bot '+token},muteHttpExceptions:true,followRedirects:false,validateHttpsCertificates:true});
+    let body;try{body=JSON.parse(r.getContentText());}catch(e){}
+    const code=r.getResponseCode();
+    if(code===429){
+      const headers=r.getAllHeaders(),h=Object.keys(headers).find(k=>k.toLowerCase()==='retry-after');
+      const sec=Math.max(Number(body?.retry_after)||0,h?Number(headers[h])||0:0);
+      if(Number.isFinite(sec)&&sec>0&&sec<=86400)p.setProperty('DISCORD_THROTTLE_UNTIL',String(Math.max(Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0),Date.now()+Math.ceil(sec*1000))));
+      throw Error('RESULT_RATE_LIMIT');
+    }
+    if(code!==200||!body)throw Error('RESULT_HTTP_'+code);
+    return body;
+  }
+  const prefix=(ch,msg)=>'/channels/'+ch+'/messages/'+msg;
+  const page=after=>'limit=100'+(after?'&after='+after:'');
+  const reader=DiscordActivityResultReader_({
+    now:()=>Date.now(),
+    message:(ch,msg)=>get(prefix(ch,msg)),
+    reactors:(ch,msg,emoji,type,after)=>get(prefix(ch,msg)+'/reactions/'+encodeURIComponent(emoji)+'?type='+type+'&'+page(after)),
+    voters:(ch,msg,id,after)=>get('/channels/'+ch+'/polls/'+msg+'/answers/'+id+'?'+page(after)).users
+  });
+  const result=reader.collect(receipt,botId,Date.now());
+  // No sheet writes, no triggers, no member sync or persistent identities.
+  return {...result,tab:calendar.tab,target:item.resultTarget};
 }

@@ -71,4 +71,27 @@ test('reaction 429 resumes remaining options without duplicate main',()=>{const 
 test('reaction timeout idempotent retry',()=>{const f=reactionFixture();f.reactionResponses=[new Error('timeout')];assert.equal(f.run().state,'RETRY_LATER');f.now+=2000;assert.equal(f.run().state,'SENT');assert.equal(f.sends.length,2);assert.equal(f.reacts.map(x=>x.emoji).join(','),'🇦,🇦,🇧');});
 test('reaction forbidden preserves main and stops poll',()=>{const f=reactionFixture();f.reactionResponses=[{status:403}];assert.equal(f.run().state,'REVIEW_REQUIRED');assert.equal(f.record.messageId,id(4));f.run();assert.equal(f.sends.length,1);});
 test('reaction receipt crash reuses original message',()=>{const f=reactionFixture();f.failWrite=r=>r.reactionsDone?.length===1;assert.throws(()=>f.run());f.failWrite=null;assert.equal(f.run().state,'SENT');assert.equal(f.sends.length,2);assert.equal(f.reacts.map(x=>x.emoji).join(','),'🇦,🇦,🇧');});
+
+const makeResult=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'DiscordDelivery.gs'),'utf8')+'\nDiscordActivityResultReader_;');
+function resultFixture(){
+ const when=1700000000000,bot=id(1),channel=id(3),mainId=id(4),pollId=id(5),u=id(6),v=id(7),w=id(8),otherBot=id(9);
+ const f={now:when+86400001,receipt:{state:'SENT',messageId:mainId,pollId,channelId:channel,when,format:2,resultSpec:{version:1,emojis:['🇦','🇧'],poll:true}},reactCalls:[],voteCalls:[],reads:0};
+ f.main={id:mainId,channel_id:channel,author:{id:bot},timestamp:new Date(when).toISOString(),reactions:[{emoji:{name:'🇦'},count:3,count_details:{normal:2,burst:1}},{emoji:{name:'🇧'},count:2,count_details:{normal:2,burst:0}}]};
+ f.poll={id:pollId,channel_id:channel,author:{id:bot},poll:{expiry:new Date(when+86400000).toISOString(),answers:[{answer_id:11,poll_media:{emoji:{name:'🇦'},text:'A'}},{answer_id:22,poll_media:{emoji:{name:'🇧'},text:'B'}}],results:{is_finalized:true,answer_counts:[{id:11,count:2},{id:22,count:1}]}}};
+ f.people={'🇦:0':[{id:bot,bot:true},{id:u}],'🇦:1':[{id:u}],'🇧:0':[{id:v},{id:otherBot,bot:true}]};
+ f.votes={11:[{id:u},{id:w}],22:[{id:v}]};
+ f.reader=makeResult({now:()=>f.now,message:(c,m)=>{f.reads++;return m===mainId?f.main:f.poll;},reactors:(c,m,e,type,after)=>{f.reactCalls.push([m,e,type,after]);return f.people[e+':'+type]||[];},voters:(c,m,a,after)=>{f.voteCalls.push([m,a,after]);return f.votes[a]||[];}});
+ f.run=()=>f.reader.collect(f.receipt,bot,f.now);return f;
+}
+test('result counts unique humans across normal burst options and poll',()=>{const f=resultFixture(),r=f.run();assert.equal(r.status,'READY');assert.equal(r.participants,3);assert.equal(r.reactionParticipants,2);assert.equal(r.pollParticipants,3);assert.equal(r.overlap,2);assert.equal(r.reactions[0].count,1);assert.equal(r.answers[0].answerId,11);assert.ok(f.reactCalls.every(x=>x[0]===f.receipt.messageId));assert.ok(f.voteCalls.every(x=>x[0]===f.receipt.pollId));assert.ok(!JSON.stringify(r).includes(id(6)));});
+test('unfinalized poll does not count as zero',()=>{const f=resultFixture();f.poll.poll.results.is_finalized=false;assert.equal(f.run().status,'WAITING');assert.equal(f.reactCalls.length,0);});
+test('missing poll counts wait or fail closed',()=>{const f=resultFixture();delete f.poll.poll.results;assert.equal(f.run().status,'WAITING');});
+test('receipt without known options cannot silently count',()=>{const f=resultFixture();delete f.receipt.resultSpec;assert.throws(f.run,/RESULT_SPEC_REQUIRED/);});
+test('foreign message blocked',()=>{const f=resultFixture();f.main.author.id=id(9);assert.throws(f.run,/RESULT_MESSAGE_MISMATCH/);});
+test('incomplete reaction page is not accepted',()=>{const f=resultFixture();f.people['🇦:0']=[{id:id(6)}];assert.throws(f.run,/RESULT_COUNT_CHANGED/);});
+test('missing reaction detail rejected',()=>{const f=resultFixture();delete f.main.reactions[0].count_details;assert.throws(f.run,/RESULT_REACTION_COUNT_UNKNOWN/);});
+test('reaction only waits 24 hours',()=>{const f=resultFixture();f.receipt.format=1;f.receipt.resultSpec.poll=false;f.now=f.receipt.when+100;assert.equal(f.run().status,'WAITING');f.now=f.receipt.when+86400000;assert.equal(f.run().participants,2);assert.equal(f.voteCalls.length,0);});
+test('plain non-voting activity remains not applicable',()=>{const f=resultFixture();f.receipt.format=1;f.receipt.resultSpec={version:1,emojis:[],poll:false};assert.equal(f.run().status,'NOT_APPLICABLE');assert.equal(f.reads,0);});
+test('confirmed zero distinct from unavailable',()=>{const f=resultFixture();f.main.reactions=[];f.poll.poll.results.answer_counts=[];const r=f.run();assert.equal(r.status,'READY');assert.equal(r.participants,0);});
+test('pagination reads remaining users using actual last ID',()=>{const f=resultFixture(),bot=id(1),users=Array.from({length:101},(_,i)=>({id:String(200000000000000000n+BigInt(i))}));f.receipt.format=1;f.receipt.resultSpec={version:1,emojis:['🇦'],poll:false};f.main.reactions=[{emoji:{name:'🇦'},count:101,count_details:{normal:101,burst:0}}];let cursors=[];const r=makeResult({now:()=>f.now,message:()=>f.main,reactors:(c,m,e,t,a)=>{cursors.push(a);return a?users.slice(100):users.slice(0,100);},voters:()=>{throw Error('unexpected');}}).collect(f.receipt,bot,f.now);assert.equal(r.participants,101);assert.equal(cursors[1],users[99].id);});
 console.log(n+'/'+n+' passed');
