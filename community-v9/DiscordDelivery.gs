@@ -302,7 +302,8 @@ function DiscordActivityResultReader_(d){
 }
 function communityDiscordReadActivityResult(key){
   discordCalendarOwner_();
-  return discordReadActivityResult_(key,false);
+  const stored=discordStoredActivityResult_(key);
+  return stored||discordReadActivityResult_(key,false);
 }
 function discordReadActivityResult_(key,automatic){
   const p=PropertiesService.getScriptProperties(),sheet=p.getProperty('DISCORD_SHEET_ID');
@@ -351,6 +352,39 @@ function discordReadActivityResult_(key,automatic){
 }
 
 
+/** Reuse a completed, server-owned snapshot, not browser-supplied participant counts. */
+function DiscordStoredActivitySnapshot_(r,config,hash){
+  if(!r||r.resultJob?.state!=='READY')return null;
+  const s=r.resultJob.snapshot,spec=r.resultSpec;
+  if(r.state!=='SENT'||!spec||spec.botId!==config.botId||spec.guildId!==config.guildId||r.channelId!==config.channelId||
+     !config.botId||!config.guildId||!config.channelId||!Number.isSafeInteger(r.when)||!r.signature||
+     !/^\d{15,22}$/.test(r.messageId||'')||(spec.poll&&!/^\d{15,22}$/.test(r.pollId||'')))throw Error('RESULT_SNAPSHOT_IDENTITY_CHANGED');
+  const count=x=>Number.isSafeInteger(x)&&x>=0&&x<=20000;
+  if(!s||![s.participants,s.reactionParticipants,s.pollParticipants,s.overlap].every(count)||
+     s.overlap>Math.min(s.reactionParticipants,s.pollParticipants)||
+     s.participants!==s.reactionParticipants+s.pollParticipants-s.overlap||
+     !Number.isSafeInteger(s.observedAt)||s.observedAt<r.when||
+     !Array.isArray(s.reactions)||!Array.isArray(s.answers)||s.reactions.length>10||s.answers.length>10||
+     s.reactions.some(x=>typeof x.emoji!=='string'||!count(x.count))||
+     s.answers.some(x=>!Number.isInteger(x.answerId)||typeof x.emoji!=='string'||typeof x.text!=='string'||!count(x.count)))throw Error('RESULT_SNAPSHOT_INVALID');
+  const snapshot={participants:s.participants,reactionParticipants:s.reactionParticipants,pollParticipants:s.pollParticipants,overlap:s.overlap,observedAt:s.observedAt,
+    reactions:s.reactions.map(x=>({emoji:x.emoji,count:x.count})),
+    answers:s.answers.map(x=>({answerId:x.answerId,emoji:x.emoji,text:x.text,count:x.count}))};
+  return {...snapshot,status:'READY',source:'STORED',snapshotId:hash(JSON.stringify([r.key,r.signature,r.messageId,r.pollId||null,snapshot]))};
+}
+function discordStoredActivityResult_(key){
+  const p=PropertiesService.getScriptProperties(),sheet=p.getProperty('DISCORD_SHEET_ID');
+  if(!sheet||typeof key!=='string'||!key.startsWith(sheet+'|')||!/^[A-Za-z0-9_-]{10,180}$/.test(key.slice(sheet.length+1)))throw Error('RESULT_INVALID_KEY');
+  const r=JSON.parse(p.getProperty(discordDeliveryReceiptKey_(key))||'null');
+  if(!r||r.key!==key)throw Error('RESULT_RECEIPT_REQUIRED');
+  const result=DiscordStoredActivitySnapshot_(r,{botId:p.getProperty('DISCORD_BOT_ID'),guildId:p.getProperty('DISCORD_GUILD_ID'),channelId:JSON.parse(p.getProperty('DISCORD_CHANNEL_MAP')||'{}').ACTIVITY},discordDeliveryHash_);
+  if(!result)return null;
+  const cal=discordCalendarReader_({preview:true,refresh:true}).read(sheet,r.when);
+  const item=cal.items.find(i=>i.key===key);
+  if(!item||item.channel!=='ACTIVITY'||item.when!==r.when||item.format!==r.format||item.resultTarget?.status!=='READY')throw Error('RESULT_LAYOUT_REVIEW_REQUIRED');
+  return {...result,tab:cal.tab,sheetId:item.sheetId,when:item.when,target:item.resultTarget};
+}
+
 /** Explicit QA-only single-cell save. No auto write, no Verified, no formula or layout changes. */
 function DiscordActivityQaWriter_(d){
   const validId=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{10,180}$/.test(x);
@@ -358,7 +392,8 @@ function DiscordActivityQaWriter_(d){
   function validate(expected){
     if(!expected||!Number.isSafeInteger(expected.participants)||expected.participants<0||expected.participants>20000||
        !Number.isSafeInteger(expected.when)||!Number.isInteger(expected.sheetId)||expected.sheetId<0||
-       typeof expected.tab!=='string'||!coord(expected.joiner)||!coord(expected.verified)||!coord(expected.percent))throw Error('RESULT_PREVIEW_INVALID');
+       typeof expected.tab!=='string'||!coord(expected.joiner)||!coord(expected.verified)||!coord(expected.percent)||
+       expected.snapshotId!=null&&(typeof expected.snapshotId!=='string'||! /^[a-f0-9]{64}$/.test(expected.snapshotId)))throw Error('RESULT_PREVIEW_INVALID');
   }
   function match(target,expected){
     return target&&target.status==='READY'&&target.joiner===expected.joiner&&target.verified===expected.verified&&target.percent===expected.percent;
@@ -368,12 +403,13 @@ function DiscordActivityQaWriter_(d){
     if(confirmed!==true||!validId(qaId)||typeof key!=='string'||!key.startsWith(qaId+'|')||!validId(key.slice(qaId.length+1)))throw Error('RESULT_QA_CONFIRM_REQUIRED');
     validate(expected);
     d.guard(qaId);
-    // Obtain a fresh server-side participant count; the browser cannot supply a value to write.
+    // Stored results are immutable snapshots; live results still require a fresh Discord read.
     const fresh=d.read(key);
-    if(fresh.status!=='READY'||fresh.participants!==expected.participants||fresh.when!==expected.when||fresh.sheetId!==expected.sheetId||fresh.tab!==expected.tab||!match(fresh.target,expected))throw Error('RESULT_PREVIEW_CHANGED');
+    if(fresh.status!=='READY'||fresh.participants!==expected.participants||fresh.when!==expected.when||fresh.sheetId!==expected.sheetId||fresh.tab!==expected.tab||!match(fresh.target,expected)||(fresh.snapshotId||null)!==(expected.snapshotId||null))throw Error('RESULT_PREVIEW_CHANGED');
     if(fresh.target.joinerOccupied)throw Error('RESULT_CELL_OCCUPIED');
     return d.lock(()=>{
       d.guard(qaId);
+      if(fresh.snapshotId&&(!d.snapshotId||d.snapshotId(key)!==fresh.snapshotId))throw Error('RESULT_SNAPSHOT_CHANGED');
       // Do not reuse cached A1 coordinates or write after the calendar has changed.
       const item=d.resolve(qaId,key,expected.when);
       if(!item||item.sheetId!==expected.sheetId||item.tab!==expected.tab||item.when!==expected.when||!match(item.target,expected))throw Error('RESULT_LAYOUT_CHANGED');
@@ -415,6 +451,7 @@ function communityDiscordSaveActivityQa(key,qaId,expected,confirmed){
     authorize:discordCalendarOwner_,
     guard,
     read:communityDiscordReadActivityResult,
+    snapshotId:k=>{const r=JSON.parse(p.getProperty(discordDeliveryReceiptKey_(k))||'null');if(!r||r.key!==k)return null;return DiscordStoredActivitySnapshot_(r,{botId:p.getProperty('DISCORD_BOT_ID'),guildId:p.getProperty('DISCORD_GUILD_ID'),channelId:JSON.parse(p.getProperty('DISCORD_CHANNEL_MAP')||'{}').ACTIVITY},discordDeliveryHash_)?.snapshotId||null;},
     lock:fn=>{const l=LockService.getScriptLock();if(!l.tryLock(5000))throw Error('RESULT_QA_BUSY');try{return fn();}finally{l.releaseLock();}},
     resolve:(id,k,when)=>{
       const receipt=JSON.parse(p.getProperty(discordDeliveryReceiptKey_(k))||'null');

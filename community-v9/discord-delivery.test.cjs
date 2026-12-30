@@ -103,7 +103,7 @@ function qaFixture(){
  f.fresh={status:'READY',participants:3,when,sheetId:7,tab:'Jan Cal+Data 27',target:{...target}};
  f.item={when,sheetId:7,tab:'Jan Cal+Data 27',target:{...target}};
  f.grid={joiner:{},verified:{userEnteredValue:{numberValue:741}},percent:{userEnteredValue:{formulaValue:'=M32/N32*100'}}};
- const deps={authorize:()=>{f.calls.push('auth');if(!f.allowed)throw Error('denied');},guard:id=>{f.calls.push('guard');if(id!==f.id||!f.paused||!f.copy)throw Error('QA_REQUIRED');},read:()=>{f.calls.push('read');return f.fresh;},lock:fn=>{f.calls.push('lock');return fn();},resolve:()=>{f.calls.push('resolve');return f.item;},cells:()=>{f.calls.push('cells');return JSON.parse(JSON.stringify(f.grid));},formulaValid:(c,t)=>c.userEnteredValue?.formulaValue==='='+t.joiner+'/'+t.verified+'*100',write:(id,item,value)=>{f.calls.push('write');f.writes++;f.grid.joiner={userEnteredValue:{numberValue:value}};if(f.corrupt)f.grid.percent.userEnteredValue.formulaValue='=1';}};
+ const deps={authorize:()=>{f.calls.push('auth');if(!f.allowed)throw Error('denied');},guard:id=>{f.calls.push('guard');if(id!==f.id||!f.paused||!f.copy)throw Error('QA_REQUIRED');},read:()=>{f.calls.push('read');return f.fresh;},snapshotId:()=>f.latestSnapshotId,lock:fn=>{f.calls.push('lock');return fn();},resolve:()=>{f.calls.push('resolve');return f.item;},cells:()=>{f.calls.push('cells');return JSON.parse(JSON.stringify(f.grid));},formulaValid:(c,t)=>c.userEnteredValue?.formulaValue==='='+t.joiner+'/'+t.verified+'*100',write:(id,item,value)=>{f.calls.push('write');f.writes++;f.grid.joiner={userEnteredValue:{numberValue:value}};if(f.corrupt)f.grid.percent.userEnteredValue.formulaValue='=1';}};
  f.run=(expected=f.expected,confirmed=true)=>makeWriter(deps).save(key,id,expected,confirmed);
  return f;
 }
@@ -141,4 +141,18 @@ test('permanent HTTP failure is review, not a false zero',()=>{const f=jobFixtur
 test('retry cap prevents recurring polling',()=>{const f=jobFixture();f.error='RESULT_RATE_LIMIT';for(let i=0;i<5;i++){f.run();f.now=f.r.resultJob.nextAt||f.now;}assert.equal(f.r.resultJob.state,'REVIEW');assert.equal(f.collects,5);f.run();assert.equal(f.collects,5);});
 test('interrupted read reclaims only after lease expires',()=>{const f=jobFixture();f.r.resultJob={...f.r.resultJob,state:'READING',attempts:1,claim:'old',leaseUntil:f.now+360000};f.run();assert.equal(f.collects,0);f.now+=360000;assert.equal(f.run().state,'READY');assert.equal(f.r.resultJob.attempts,2);});
 test('changed receipt during network read cannot be overwritten',()=>{const f=jobFixture();f.mutate=()=>{f.r.signature='new';};assert.equal(f.run().state,'SUPERSEDED');assert.equal(f.r.signature,'new');});
+
+const stored=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'DiscordDelivery.gs'),'utf8')+'\nDiscordStoredActivitySnapshot_;');
+function storedFixture(){
+ const f=jobFixture();f.r.when=f.now-86400000;f.r.channelId=id(3);f.r.resultSpec={botId:id(1),guildId:id(2),poll:true};f.run();
+ f.config={botId:id(1),guildId:id(2),channelId:id(3)};
+ return f;
+}
+test('stored result returns aggregate and stable digest without Discord reads',()=>{const f=storedFixture(),r=stored(f.r,f.config,hash);assert.equal(r.source,'STORED');assert.equal(r.participants,3);assert.equal(r.snapshotId,stored(f.r,f.config,hash).snapshotId);assert.ok(!JSON.stringify(r).includes('private'));});
+test('stored result preserves genuine zero',()=>{const f=storedFixture();Object.assign(f.r.resultJob.snapshot,{participants:0,reactionParticipants:0,pollParticipants:0,overlap:0});assert.equal(stored(f.r,f.config,hash).participants,0);});
+test('stored result rejects changed bot destination or invalid count',()=>{const f=storedFixture();assert.throws(()=>stored(f.r,{...f.config,botId:id(9)},hash),/RESULT_SNAPSHOT_IDENTITY_CHANGED/);f.r.resultJob.snapshot.participants=99;assert.throws(()=>stored(f.r,f.config,hash),/RESULT_SNAPSHOT_INVALID/);});
+test('pending result falls back to live reader',()=>{const f=storedFixture();f.r.resultJob.state='RETRY';assert.equal(stored(f.r,f.config,hash),null);});
+test('QA uses matching stored snapshot and checks it under lock',()=>{const f=qaFixture(),snap='a'.repeat(64);f.fresh.snapshotId=snap;f.expected.snapshotId=snap;f.latestSnapshotId=snap;assert.equal(f.run().status,'SAVED');assert.equal(f.writes,1);});
+test('QA stale snapshot digest blocks save despite identical count',()=>{const f=qaFixture();f.fresh.snapshotId='a'.repeat(64);f.expected.snapshotId='b'.repeat(64);assert.throws(()=>f.run(),/RESULT_PREVIEW_CHANGED/);assert.equal(f.writes,0);});
+test('QA snapshot replacement during confirmation blocks save',()=>{const f=qaFixture();f.fresh.snapshotId=f.expected.snapshotId='a'.repeat(64);f.latestSnapshotId='b'.repeat(64);assert.throws(()=>f.run(),/RESULT_SNAPSHOT_CHANGED/);assert.equal(f.writes,0);});
 console.log(n+'/'+n+' passed');
