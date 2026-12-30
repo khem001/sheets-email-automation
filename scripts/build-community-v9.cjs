@@ -10,6 +10,11 @@ function build(){
  if(extra.length)throw Error('Unreviewed source files: '+extra.join(', '));
  for(const f of legacy)fs.copyFileSync(path.join(src,f),path.join(out,f));
  for(const f of names)fs.copyFileSync(path.join(candidate,f),path.join(out,f));
+ // Apps Script's upload parser rejects BigInt numeric literal syntax even with V8 enabled.
+ for(const f of [...legacy,...names].filter(n=>n.endsWith('.gs'))){
+  const code=fs.readFileSync(path.join(out,f),'utf8');
+  if(/\b(?:0[xX][\da-fA-F]+|0[bB][01]+|0[oO][0-7]+|\d+)n\b/.test(code))throw Error('Apps Script incompatible BigInt literal: '+f);
+ }
  const manifest=JSON.parse(fs.readFileSync(path.join(src,'appsscript.json'),'utf8'));
  if(manifest.webapp?.access!=='MYSELF'||manifest.webapp?.executeAs!=='USER_DEPLOYING')throw Error('Private deployment required');
  for(const scope of ['https://www.googleapis.com/auth/script.external_request','https://www.googleapis.com/auth/documents'])if(!manifest.oauthScopes.includes(scope))manifest.oauthScopes.push(scope);

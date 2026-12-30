@@ -9,23 +9,23 @@ function DiscordPermissionCheck_(guildId,botId,roles,member,channels,map,now){
   if(!byId.has(guildId))throw Error('MISSING_EVERYONE_ROLE');
   let base=bits(byId.get(guildId).permissions);
   for(const role of own){if(!byId.has(role))throw Error('MISSING_BOT_ROLE');base|=bits(byId.get(role).permissions);}
-  const required={VIEW_CHANNEL:1n<<10n,SEND_MESSAGES:1n<<11n,ATTACH_FILES:1n<<15n,SEND_POLLS:1n<<49n,ADD_REACTIONS:1n<<6n,READ_MESSAGE_HISTORY:1n<<16n};
+  const required={VIEW_CHANNEL:BigInt(1)<<BigInt(10),SEND_MESSAGES:BigInt(1)<<BigInt(11),ATTACH_FILES:BigInt(1)<<BigInt(15),SEND_POLLS:BigInt(1)<<BigInt(49),ADD_REACTIONS:BigInt(1)<<BigInt(6),READ_MESSAGE_HISTORY:BigInt(1)<<BigInt(16)};
   const roomKeys=['WELCOME','GENERAL','ACTIVITY','AISNAP'],selected=roomKeys.map(k=>map?.[k]);
   if(selected.some(x=>!id(x))||new Set(selected).size!==4)throw Error('INVALID_ROOM_MAPPING');
   return roomKeys.map(role=>{
     const c=channels.find(x=>x.id===map[role]);
     if(!c||c.guild_id!==guildId||![0,5].includes(c.type)||!Array.isArray(c.permission_overwrites))return {role,ready:false,missing:['CHANNEL_NOT_ACCESSIBLE']};
     let p=base;
-    if(!(base&8n)){
+    if(!(base&BigInt(8))){
       const overwrites=c.permission_overwrites;
       const apply=o=>{if(o)p=(p&~bits(o.deny))|bits(o.allow);};
       apply(overwrites.find(o=>o.id===guildId&&o.type===0));
-      let deny=0n,allow=0n;
+      let deny=BigInt(0),allow=BigInt(0);
       for(const o of overwrites)if(o.type===0&&o.id!==guildId&&own.has(o.id)){deny|=bits(o.deny);allow|=bits(o.allow);}
       p=(p&~deny)|allow;
       apply(overwrites.find(o=>o.type===1&&o.id===botId));
     }
-    const missing=(base&8n)?[]:Object.entries(required).filter(([,v])=>(p&v)!==v).map(([k])=>k);
+    const missing=(base&BigInt(8))?[]:Object.entries(required).filter(([,v])=>(p&v)!==v).map(([k])=>k);
     return {role,ready:missing.length===0,missing};
   });
 }
