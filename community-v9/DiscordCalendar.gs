@@ -40,7 +40,8 @@ function DiscordCalendarReader_(core, deps) {
         const row=(block.startRow||0)+index+1, v=r.values||[],x=v[0],y=v[1],z=v[2];
         if(!has(y)&&!has(z))return;
         const day=dayValue(x);
-        if(/^day$|^วันที่$|^วัน$|^date$/i.test(day))return;
+        if(/^(?:day|วันที่|วันที่ลง|วัน|date)$/i.test(day))return;
+        if(/^[123]$/.test(day)&&!has(z)&&/^copy(?:\s*\+\s*รูป(?:\s*\+\s*โพล)?)?$/i.test(String(y&&y.formattedValue||'').trim())&&!(y.chipRuns||[]).length&&!y.hyperlink&&!(y.textFormatRuns||[]).length)return;
         try{
           const docId=cellLink(y,'doc');
           const entry={row,day,docId,z};
@@ -68,6 +69,20 @@ function DiscordCalendarReader_(core, deps) {
       }catch(e){errors.push({row:r.row,code:String(e.message||'INVALID_ROW').slice(0,120)});}
     }
     items.sort((a,b)=>a.when-b.when||a.row-b.row);
+    // Result coordinates are advisory and resolved only on an explicit calendar preview.
+    // Never add these reads to dispatch/scheduler or write cells during preview.
+    if(deps.resultGrid&&items.some(i=>i.channel==='ACTIVITY')){
+      let mapper=null;
+      try{mapper=DiscordActivityResultMapper_(deps.resultGrid(workbook,selected),core.monthAt(now));}catch(e){}
+      for(const item of items.filter(i=>i.channel==='ACTIVITY')){
+        const day=core.monthAt(item.when).day;
+        try{
+          if(items.filter(i=>i.channel==='ACTIVITY'&&core.monthAt(i.when).day===day).length!==1)throw Error('MULTIPLE_ACTIVITY_POSTS');
+          if(!mapper)throw Error('RESULT_LAYOUT_UNAVAILABLE');
+          item.resultTarget=mapper.resolve(item);
+        }catch(e){item.resultTarget={status:'REVIEW',reason:String(e.message||'RESULT_LAYOUT_UNAVAILABLE').slice(0,80)};}
+      }
+    }
     return {tab,items,errors};
   }
   return {idFromUrl,cellLink,read};
@@ -85,7 +100,15 @@ function discordCalendarReader_(options={}){
     try{const f=DriveApp.getFileById(id);if(f.getMimeType()!=='application/vnd.google-apps.document')throw Error('INVALID_DOC_TYPE');return f.getName();}catch(e){throw Error('DOC_ACCESS_OR_TYPE_ERROR');}
   }});
   return DiscordCalendarReader_(CommunityDiscordCore(),{
-    tabs:id=>(Sheets.Spreadsheets.get(id,{fields:'sheets(properties(sheetId,title))'}).sheets||[]).map(s=>s.properties),
+    tabs:id=>(Sheets.Spreadsheets.get(id,{fields:'sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)))'}).sheets||[]).map(s=>s.properties),
+    resultGrid:options.preview?(id,selected)=>{
+      const g=selected.gridProperties||{},rows=Math.min(200,Number(g.rowCount)||0),cols=Math.min(80,Number(g.columnCount)||0);
+      if(rows<1||cols<3)throw Error('RESULT_LAYOUT_UNAVAILABLE');
+      const range="'"+selected.title.replace(/'/g,"''")+"'!A1:"+discordActivityColumn_(cols-1)+rows;
+      const result=Sheets.Spreadsheets.get(id,{ranges:[range],fields:'sheets(properties(sheetId),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,effectiveValue))))'});
+      if(!result.sheets||result.sheets.length!==1||result.sheets[0].properties.sheetId!==selected.sheetId)throw Error('RESULT_SHEET_CHANGED');
+      return result.sheets[0].data||[];
+    }:null,
     cells:(id,tab)=>{
       const result=Sheets.Spreadsheets.get(id,{ranges:["'"+tab.replace(/'/g,"''")+"'!X:Z"],fields:'sheets(data(startRow,startColumn,rowData(values(formattedValue,effectiveValue,userEnteredValue,hyperlink,chipRuns,textFormatRuns,userEnteredFormat(textFormat(link)))))'});
       if(!result.sheets||result.sheets.length!==1)throw Error('MONTH_READ_FAILED');
@@ -147,4 +170,88 @@ function DiscordCalendarTitleLoader_(d){
     if(d.cache&&title.length<=2048){try{d.cache.put(key,JSON.stringify(title),d.ttl);}catch(e){}}
     return title;
   };
+}
+
+
+/** Dynamic, read-only mapping. Inputs are live grid cells, not stored A1 offsets.
+ * A result target is advisory; a future writer must resolve again immediately before writing.
+ */
+function discordActivityColumn_(index){
+  if(!Number.isInteger(index)||index<0)throw Error('INVALID_COLUMN');
+  let s='',n=index+1;while(n){n--;s=String.fromCharCode(65+n%26)+s;n=Math.floor(n/26);}return s;
+}
+function DiscordActivityResultMapper_(blocks,month){
+  const grid=[], maxRows=200,maxCols=80;
+  for(const b of blocks||[]){
+    const sr=b.startRow||0,sc=b.startColumn||0;
+    for(let i=0;i<(b.rowData||[]).length&&sr+i<maxRows;i++){
+      const row=grid[sr+i]||(grid[sr+i]=[]);
+      const cells=b.rowData[i].values||[];
+      for(let j=0;j<cells.length&&sc+j<maxCols;j++)row[sc+j]=cells[j]||{};
+    }
+  }
+  const cell=(r,c)=>(grid[r]||[])[c]||{};
+  const value=(r,c)=>String(cell(r,c).formattedValue??cell(r,c).effectiveValue?.numberValue??'').trim();
+  const norm=s=>String(s).trim().toLowerCase().replace(/\s+/g,' ');
+  const weekdays=['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
+  const thai=['จันทร์','อังคาร','พุธ','พฤหัสบดี','ศุกร์','เสาร์','อาทิตย์'];
+  function weekday(v){
+    const n=norm(v).replace(/^วัน/,'');
+    return weekdays.findIndex((w,i)=>n===w||n===w.slice(0,3)||n===thai[i]||n===thai[i]+' ('+w.slice(0,3)+')');
+  }
+  const headers=[];
+  for(let r=0;r<grid.length;r++){
+    const found=[];
+    for(let c=0;c<(grid[r]||[]).length;c++){const w=weekday(value(r,c));if(w>=0)found.push({w,c});}
+    if(found.length===7&&found.every((x,i)=>x.w===i&&(i===0||x.c-found[i-1].c>=3)))headers.push({r,cols:found.map(x=>x.c)});
+  }
+  if(headers.length!==1)throw Error('WEEKDAY_HEADER_AMBIGUOUS');
+  const {r:headerRow,cols}=headers[0];
+  if(!Number.isInteger(month.year)||!Number.isInteger(month.month)||month.month<1||month.month>12)throw Error('INVALID_MONTH');
+  const first=(new Date(Date.UTC(month.year,month.month-1,1)).getUTCDay()+6)%7;
+  const days=new Date(Date.UTC(month.year,month.month,0)).getUTCDate();
+  const weeks=[];let previous=headerRow;
+  for(let offset=-first+1;offset<=days;offset+=7){
+    const expected=cols.map((_,i)=>offset+i>=1&&offset+i<=days?String(offset+i):'');
+    const candidates=[];
+    for(let r=previous+1;r<grid.length;r++){
+      if(!cols.every((c,i)=>value(r,c)===expected[i]))continue;
+      let extra=false;
+      for(let c=cols[0];c<=cols[6]+2;c++)if(!cols.includes(c)&&value(r,c)){extra=true;break;}
+      if(!extra)candidates.push(r);
+    }
+    if(candidates.length!==1)throw Error('DATE_ROW_AMBIGUOUS');
+    previous=candidates[0];weeks.push({r:previous,expected});
+  }
+  const a1=(r,c)=>discordActivityColumn_(c)+(r+1);
+  const joiner=v=>['ผู้ร่วมเล่น','joiner'].includes(norm(v));
+  const verified=v=>['คนที่เห็นห้องนี้','verified member'].includes(norm(v));
+  const percent=v=>['%','engagement %'].includes(norm(v));
+  const activity=/^\s*[123]\s*\/\s*activity\s*\/\s*(\d{1,2})[:.](\d{2})(?:\s*\/|\s+|$)/i;
+  function resolve(item){
+    if(!item||item.channel!=='ACTIVITY'||!Number.isFinite(item.when))throw Error('NOT_ACTIVITY');
+    const date=new Date(item.when+7*3600000);
+    if(date.getUTCFullYear()!==month.year||date.getUTCMonth()+1!==month.month)throw Error('RESULT_MONTH_MISMATCH');
+    const day=date.getUTCDate(),weekIndex=weeks.findIndex(w=>w.expected.includes(String(day)));
+    if(weekIndex<0)throw Error('DATE_NOT_FOUND');
+    const w=weeks[weekIndex],c=cols[w.expected.indexOf(String(day))],end=weeks[weekIndex+1]?.r??grid.length;
+    const posts=[],resultHeaders=[];
+    for(let r=w.r+1;r<end;r++){
+      const m=value(r,c).match(activity);
+      if(m)posts.push({r,h:Number(m[1]),min:Number(m[2])});
+      if(joiner(value(r,c))&&verified(value(r,c+1))&&percent(value(r,c+2)))resultHeaders.push(r);
+    }
+    if(posts.length!==1)throw Error(posts.length?'MULTIPLE_ACTIVITY_POSTS':'ACTIVITY_NOT_FOUND');
+    const post=posts[0];
+    if(post.h!==date.getUTCHours()||post.min!==date.getUTCMinutes())throw Error('ACTIVITY_TIME_MISMATCH');
+    // First matching result header below the sole activity; blank trailing template weeks are ignored.
+    const h=resultHeaders.find(r=>r>post.r);
+    if(h===undefined||resultHeaders.some(r=>r<post.r)||h+1>=end)throw Error('RESULT_HEADER_NOT_FOUND');
+    const r=h+1,j=a1(r,c),v=a1(r,c+1),p=a1(r,c+2);
+    const f=String(cell(r,c+2).userEnteredValue?.formulaValue||'').replace(/[\s$]/g,'').toUpperCase();
+    if(f!=='='+j+'/'+v+'*100'&&f!=='=('+j+'/'+v+')*100')throw Error('RESULT_FORMULA_MISMATCH');
+    const existing=cell(r,c).userEnteredValue;
+    return {status:'READY',day,joiner:j,verified:v,percent:p,joinerOccupied:!!existing,verifiedOccupied:!!cell(r,c+1).userEnteredValue};
+  }
+  return {resolve};
 }

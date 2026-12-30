@@ -34,7 +34,7 @@ function CommunityDiscordReadModel_(d){
       const data=d.calendar(force===true);
       return {connected:true,tab:data.tab,errors:data.errors,items:data.items.map(i=>{
         const r=receipt(p[d.receiptKey(i.key)]);
-        return {key:i.key,when:i.when,channel:i.channel,format:i.format,title:i.title,enabled:i.enabled,state:r?r.state:'PENDING',locked:!!(r&&(r.messageId||r.pollId||['SENT','SENDING','PARTIAL','REVIEW_REQUIRED'].includes(r.state)))};
+        return {key:i.key,when:i.when,channel:i.channel,format:i.format,title:i.title,enabled:i.enabled,state:r?r.state:'PENDING',locked:!!(r&&(r.messageId||r.pollId||['SENT','SENDING','PARTIAL','REVIEW_REQUIRED'].includes(r.state))),resultTarget:i.channel==='ACTIVITY'&&i.resultTarget?i.resultTarget:null};
       })};
     }
     throw Error('UNKNOWN_VIEW');

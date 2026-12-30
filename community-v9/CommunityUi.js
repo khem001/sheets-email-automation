@@ -83,7 +83,7 @@ function installCommunityUiV9_(){
     const items=view==='dcPosts'?data.items.filter(i=>i.when>=Date.now()-300000||i.state!=='PENDING'):data.items;
     if(!items.length){body.append(make('p','muted','ไม่มีรายการ'));return;}
     const b=table(body,['กำหนดการ','ห้อง / หัวข้อ','สถานะ','เปิดโพสต์']);
-    for(const i of items){const tr=make('tr'),topic=make('td'),toggleCell=make('td'),toggle=make('input');topic.append(make('b','',i.title),make('div','muted',roleNames[i.channel]||i.channel));toggle.type='checkbox';toggle.checked=i.enabled;toggle.disabled=i.locked;toggle.setAttribute('aria-label','เปิดโพสต์ '+i.title);
+    for(const i of items){const tr=make('tr'),topic=make('td'),toggleCell=make('td'),toggle=make('input');topic.append(make('b','',i.title),make('div','muted',roleNames[i.channel]||i.channel));if(view==='dcCalendar'&&i.resultTarget){const t=i.resultTarget;topic.append(make('div','muted',t.status==='READY'?'ช่องผล: '+t.joiner+' / '+t.verified+' / '+t.percent+(t.joinerOccupied?' · มีผลเดิม':''):'ช่องผล: ต้องตรวจสอบ'));}toggle.type='checkbox';toggle.checked=i.enabled;toggle.disabled=i.locked;toggle.setAttribute('aria-label','เปิดโพสต์ '+i.title);
       toggle.onchange=()=>{const next=toggle.checked;toggle.checked=i.enabled;run(toggle,async()=>{const r=await call('discordSetPostEnabled',i.key,next);i.enabled=r.enabled;toggle.checked=i.enabled;if(r.postingPaused)err('บันทึกแล้ว แต่หยุดการโพสต์ชั่วคราวเพื่อตรวจ Trigger');else toast('บันทึกแล้ว');});};
       toggleCell.append(toggle);tr.append(make('td','',date(i.when)),topic,make('td','',states[i.state]||'ต้องตรวจสอบ'),toggleCell);b.append(tr);}
   }
