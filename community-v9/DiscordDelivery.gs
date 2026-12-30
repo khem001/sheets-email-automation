@@ -338,5 +338,92 @@ function communityDiscordReadActivityResult(key){
   });
   const result=reader.collect(receipt,botId,Date.now());
   // No sheet writes, no triggers, no member sync or persistent identities.
-  return {...result,tab:calendar.tab,target:item.resultTarget};
+  return {...result,tab:calendar.tab,sheetId:item.sheetId,when:item.when,target:item.resultTarget};
+}
+
+
+/** Explicit QA-only single-cell save. No auto write, no Verified, no formula or layout changes. */
+function DiscordActivityQaWriter_(d){
+  const validId=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{10,180}$/.test(x);
+  const coord=x=>typeof x==='string'&&/^[A-Z]{1,3}[1-9]\d{0,4}$/.test(x);
+  function validate(expected){
+    if(!expected||!Number.isSafeInteger(expected.participants)||expected.participants<0||expected.participants>20000||
+       !Number.isSafeInteger(expected.when)||!Number.isInteger(expected.sheetId)||expected.sheetId<0||
+       typeof expected.tab!=='string'||!coord(expected.joiner)||!coord(expected.verified)||!coord(expected.percent))throw Error('RESULT_PREVIEW_INVALID');
+  }
+  function match(target,expected){
+    return target&&target.status==='READY'&&target.joiner===expected.joiner&&target.verified===expected.verified&&target.percent===expected.percent;
+  }
+  function save(key,qaId,expected,confirmed){
+    d.authorize();
+    if(confirmed!==true||!validId(qaId)||typeof key!=='string'||!key.startsWith(qaId+'|')||!validId(key.slice(qaId.length+1)))throw Error('RESULT_QA_CONFIRM_REQUIRED');
+    validate(expected);
+    d.guard(qaId);
+    // Obtain a fresh server-side participant count; the browser cannot supply a value to write.
+    const fresh=d.read(key);
+    if(fresh.status!=='READY'||fresh.participants!==expected.participants||fresh.when!==expected.when||fresh.sheetId!==expected.sheetId||fresh.tab!==expected.tab||!match(fresh.target,expected))throw Error('RESULT_PREVIEW_CHANGED');
+    if(fresh.target.joinerOccupied)throw Error('RESULT_CELL_OCCUPIED');
+    return d.lock(()=>{
+      d.guard(qaId);
+      // Do not reuse cached A1 coordinates or write after the calendar has changed.
+      const item=d.resolve(qaId,key,expected.when);
+      if(!item||item.sheetId!==expected.sheetId||item.tab!==expected.tab||item.when!==expected.when||!match(item.target,expected))throw Error('RESULT_LAYOUT_CHANGED');
+      if(item.target.joinerOccupied)throw Error('RESULT_CELL_OCCUPIED');
+      const before=d.cells(qaId,item);
+      if(!before||before.joiner?.userEnteredValue||before.joiner?.effectiveValue||before.joiner?.formattedValue)throw Error('RESULT_CELL_OCCUPIED');
+      if(!d.formulaValid(before.percent,item.target))throw Error('RESULT_FORMULA_MISMATCH');
+      const value=fresh.participants;
+      // The only writable field is the selected participant cell's userEnteredValue.
+      d.write(qaId,item,value);
+      const after=d.cells(qaId,item);
+      if(after?.joiner?.userEnteredValue?.numberValue!==value||
+         JSON.stringify(after?.verified?.userEnteredValue??null)!==JSON.stringify(before.verified?.userEnteredValue??null)||
+         JSON.stringify(after?.percent?.userEnteredValue??null)!==JSON.stringify(before.percent?.userEnteredValue??null))throw Error('RESULT_WRITE_VERIFY_REQUIRED');
+      return {status:'SAVED',participants:value,tab:item.tab,cell:item.target.joiner};
+    });
+  }
+  return {save};
+}
+function communityDiscordSaveActivityQa(key,qaId,expected,confirmed){
+  const p=PropertiesService.getScriptProperties();
+  const guard=id=>{
+    if(p.getProperty('DISCORD_SHEET_ID')!==id||p.getProperty('DISCORD_ENABLED')!=='false')throw Error('RESULT_QA_SOURCE_OR_PAUSE_REQUIRED');
+    const m=Sheets.Spreadsheets.get(id,{fields:'spreadsheetId,properties(title)'});
+    // A user-supplied, exact connected copy ID is required as well as a copy-style title.
+    // This is an additional QA guard, not evidence of a Drive copy operation.
+    if(m.spreadsheetId!==id||!/(?:สำเนา(?:\s.*)?$|^Copy of\s)/i.test(String(m.properties?.title||'').trim()))throw Error('RESULT_QA_COPY_REQUIRED');
+  };
+  function cells(id,item){
+    const t=item.target,range="'"+item.tab.replace(/'/g,"''")+"'!"+t.joiner+':'+t.percent;
+    const out=Sheets.Spreadsheets.get(id,{ranges:[range],fields:'sheets(properties(sheetId),data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue,formattedValue))))'});
+    if(out.sheets?.length!==1||out.sheets[0].properties?.sheetId!==item.sheetId)throw Error('RESULT_SHEET_CHANGED');
+    const b=out.sheets[0].data?.[0],v=b?.rowData?.[0]?.values||[];
+    const m=t.joiner.match(/^([A-Z]+)(\d+)$/),col=[...m[1]].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0)-1,row=Number(m[2])-1;
+    if(!b||(b.startRow||0)!==row||(b.startColumn||0)!==col||discordActivityColumn_(col+1)+(row+1)!==t.verified||discordActivityColumn_(col+2)+(row+1)!==t.percent)throw Error('RESULT_SHEET_CHANGED');
+    return {joiner:v[0]||{},verified:v[1]||{},percent:v[2]||{},row,col};
+  }
+  const writer=DiscordActivityQaWriter_({
+    authorize:discordCalendarOwner_,
+    guard,
+    read:communityDiscordReadActivityResult,
+    lock:fn=>{const l=LockService.getScriptLock();if(!l.tryLock(5000))throw Error('RESULT_QA_BUSY');try{return fn();}finally{l.releaseLock();}},
+    resolve:(id,k,when)=>{
+      const receipt=JSON.parse(p.getProperty(discordDeliveryReceiptKey_(k))||'null');
+      if(!receipt||receipt.key!==k||receipt.state!=='SENT'||receipt.when!==when||!receipt.resultSpec)throw Error('RESULT_RECEIPT_REQUIRED');
+      const cal=discordCalendarReader_({preview:true,refresh:true}).read(id,when);
+      const item=cal.items.find(i=>i.key===k);
+      if(!item||item.channel!=='ACTIVITY'||item.format!==receipt.format)return null;
+      return {tab:cal.tab,sheetId:item.sheetId,when:item.when,target:item.resultTarget};
+    },
+    cells,
+    formulaValid:(cell,t)=>{
+      const f=String(cell?.userEnteredValue?.formulaValue||'').replace(/[\s$]/g,'').toUpperCase();
+      return f==='='+t.joiner+'/'+t.verified+'*100'||f==='=('+t.joiner+'/'+t.verified+')*100';
+    },
+    write:(id,item,value)=>{
+      const m=item.target.joiner.match(/^([A-Z]+)(\d+)$/),col=[...m[1]].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0)-1,row=Number(m[2])-1;
+      Sheets.Spreadsheets.batchUpdate({requests:[{updateCells:{range:{sheetId:item.sheetId,startRowIndex:row,endRowIndex:row+1,startColumnIndex:col,endColumnIndex:col+1},rows:[{values:[{userEnteredValue:{numberValue:value}}]}],fields:'userEnteredValue'}}]},id);
+    }
+  });
+  return writer.save(key,qaId,expected,confirmed);
 }

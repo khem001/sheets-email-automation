@@ -94,4 +94,29 @@ test('reaction only waits 24 hours',()=>{const f=resultFixture();f.receipt.forma
 test('plain non-voting activity remains not applicable',()=>{const f=resultFixture();f.receipt.format=1;f.receipt.resultSpec={version:1,emojis:[],poll:false};assert.equal(f.run().status,'NOT_APPLICABLE');assert.equal(f.reads,0);});
 test('confirmed zero distinct from unavailable',()=>{const f=resultFixture();f.main.reactions=[];f.poll.poll.results.answer_counts=[];const r=f.run();assert.equal(r.status,'READY');assert.equal(r.participants,0);});
 test('pagination reads remaining users using actual last ID',()=>{const f=resultFixture(),bot=id(1),users=Array.from({length:101},(_,i)=>({id:String(200000000000000000n+BigInt(i))}));f.receipt.format=1;f.receipt.resultSpec={version:1,emojis:['🇦'],poll:false};f.main.reactions=[{emoji:{name:'🇦'},count:101,count_details:{normal:101,burst:0}}];let cursors=[];const r=makeResult({now:()=>f.now,message:()=>f.main,reactors:(c,m,e,t,a)=>{cursors.push(a);return a?users.slice(100):users.slice(0,100);},voters:()=>{throw Error('unexpected');}}).collect(f.receipt,bot,f.now);assert.equal(r.participants,101);assert.equal(cursors[1],users[99].id);});
+
+const makeWriter=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'DiscordDelivery.gs'),'utf8')+'\nDiscordActivityQaWriter_;');
+function qaFixture(){
+ const id='fixture_qa_sheet',key=id+'|fixture_doc_0001',when=1700000000000;
+ const target={status:'READY',joiner:'M32',verified:'N32',percent:'O32',joinerOccupied:false};
+ const f={id,key,expected:{participants:3,when,sheetId:7,tab:'Jan Cal+Data 27',joiner:'M32',verified:'N32',percent:'O32'},calls:[],allowed:true,paused:true,copy:true,writes:0};
+ f.fresh={status:'READY',participants:3,when,sheetId:7,tab:'Jan Cal+Data 27',target:{...target}};
+ f.item={when,sheetId:7,tab:'Jan Cal+Data 27',target:{...target}};
+ f.grid={joiner:{},verified:{userEnteredValue:{numberValue:741}},percent:{userEnteredValue:{formulaValue:'=M32/N32*100'}}};
+ const deps={authorize:()=>{f.calls.push('auth');if(!f.allowed)throw Error('denied');},guard:id=>{f.calls.push('guard');if(id!==f.id||!f.paused||!f.copy)throw Error('QA_REQUIRED');},read:()=>{f.calls.push('read');return f.fresh;},lock:fn=>{f.calls.push('lock');return fn();},resolve:()=>{f.calls.push('resolve');return f.item;},cells:()=>{f.calls.push('cells');return JSON.parse(JSON.stringify(f.grid));},formulaValid:(c,t)=>c.userEnteredValue?.formulaValue==='='+t.joiner+'/'+t.verified+'*100',write:(id,item,value)=>{f.calls.push('write');f.writes++;f.grid.joiner={userEnteredValue:{numberValue:value}};if(f.corrupt)f.grid.percent.userEnteredValue.formulaValue='=1';}};
+ f.run=(expected=f.expected,confirmed=true)=>makeWriter(deps).save(key,id,expected,confirmed);
+ return f;
+}
+test('QA writes only the confirmed live participant cell and verifies readback',()=>{const f=qaFixture(),r=f.run();assert.equal(r.status,'SAVED');assert.equal(r.cell,'M32');assert.equal(r.participants,3);assert.equal(f.grid.verified.userEnteredValue.numberValue,741);assert.equal(f.grid.percent.userEnteredValue.formulaValue,'=M32/N32*100');assert.deepEqual(f.calls,['auth','guard','read','lock','guard','resolve','cells','write','cells']);});
+test('QA explicit confirmation and owner required before reads',()=>{let f=qaFixture();assert.throws(()=>f.run(f.expected,false),/CONFIRM/);assert.deepEqual(f.calls,['auth']);f=qaFixture();f.allowed=false;assert.throws(()=>f.run(),/denied/);assert.equal(f.writes,0);});
+test('QA copy and posting pause checked before result fetch',()=>{for(const k of ['paused','copy']){const f=qaFixture();f[k]=false;assert.throws(()=>f.run(),/QA_REQUIRED/);assert.equal(f.calls.includes('read'),false);}});
+test('QA fresh count different from preview blocks write',()=>{const f=qaFixture();f.fresh.participants=4;assert.throws(()=>f.run(),/RESULT_PREVIEW_CHANGED/);assert.equal(f.writes,0);});
+test('QA invalid count rejected',()=>{const f=qaFixture();assert.throws(()=>f.run({...f.expected,participants:-1}),/RESULT_PREVIEW_INVALID/);assert.equal(f.writes,0);});
+test('QA waiting result is never written as zero',()=>{const f=qaFixture();f.fresh.status='WAITING';assert.throws(()=>f.run(),/RESULT_PREVIEW_CHANGED/);assert.equal(f.writes,0);});
+test('QA moved target after preview blocks write',()=>{const f=qaFixture();f.item.target.joiner='M33';assert.throws(()=>f.run(),/RESULT_LAYOUT_CHANGED/);assert.equal(f.writes,0);});
+test('QA existing zero protected',()=>{const f=qaFixture();f.grid.joiner={userEnteredValue:{numberValue:0},formattedValue:'0'};assert.throws(()=>f.run(),/RESULT_CELL_OCCUPIED/);assert.equal(f.writes,0);});
+test('QA pre-existing formula protected even when it displays blank',()=>{const f=qaFixture();f.grid.joiner={userEnteredValue:{formulaValue:'=""'}};assert.throws(()=>f.run(),/RESULT_CELL_OCCUPIED/);assert.equal(f.writes,0);});
+test('QA changed percentage formula blocks write',()=>{const f=qaFixture();f.grid.percent.userEnteredValue.formulaValue='=1';assert.throws(()=>f.run(),/RESULT_FORMULA_MISMATCH/);assert.equal(f.writes,0);});
+test('QA repeat never overwrites an already saved number',()=>{const f=qaFixture();f.run();assert.throws(()=>f.run(),/RESULT_CELL_OCCUPIED/);assert.equal(f.writes,1);});
+test('QA failed readback requires review rather than retry',()=>{const f=qaFixture();f.corrupt=true;assert.throws(()=>f.run(),/RESULT_WRITE_VERIFY_REQUIRED/);assert.equal(f.writes,1);});
 console.log(n+'/'+n+' passed');
