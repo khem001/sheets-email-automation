@@ -64,7 +64,7 @@ function DiscordDelivery_(core,d){
       const signature=d.hash(JSON.stringify([key,item.when,item.format,channelId,config.guildId,config.botId,prepared.digest]));
       if(receipt&&(!recovery||receipt.signature)&&receipt.signature!==signature){if(recovery)throw Error('RECOVERY_SOURCE_OR_DESTINATION_CHANGED');return persist('REVIEW_REQUIRED',{reason:'SOURCE_OR_DESTINATION_CHANGED'});}
       if(recovery){
-        if(mode==='RESUME'&&(receipt.channelId!==channelId||receipt.guildId!==config.guildId||receipt.resultSpec?.reactionHours!==undefined&&receipt.resultSpec.reactionHours!==prepared.reactionHours))throw Error('RECOVERY_SOURCE_OR_DESTINATION_CHANGED');
+        if(mode==='RESUME'&&(receipt.channelId!==channelId||receipt.guildId!==config.guildId||receipt.resultSpec?.reactionHours!==undefined&&receipt.resultSpec.reactionHours!==(prepared.reactionHours??24)))throw Error('RECOVERY_SOURCE_OR_DESTINATION_CHANGED');
         const token=d.hash(JSON.stringify([key,item.when,item.row,item.sheetId,item.title,item.docId,item.imageId,signature,prepared.reactionHours,receipt,mode]));
         if(recovery.preview===true)return {mode,token,title:item.title,when:item.when,channel:item.channel,channelId,guildId:config.guildId,content:prepared.message.content,poll:prepared.poll?.poll||null,reactions:prepared.reactions||[],done:receipt?.reactionsDone||[],messageId:receipt?.messageId||null,imageId:item.imageId||null,imagePreview:prepared.image&&d.previewImage?d.previewImage(prepared.image):null};
         if(recovery.confirmed!==true||recovery.token!==token)throw Error('RECOVERY_PREVIEW_CHANGED');
