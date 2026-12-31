@@ -290,11 +290,11 @@ function DiscordWebhookProbeFinish_(p,e,now,state){
 function discordWebhookProbeIdentity_(p){
   const sheet=p.getProperty('DISCORD_SHEET_ID'),key=p.getProperty('DISCORD_WEBHOOK_KEY'),url=p.getProperty('DISCORD_WEBHOOK_CALLBACK_URL');
   if(!sheet||p.getProperty('DISCORD_HISTORY_SHEET_ID')!==sheet||!/^[a-f0-9]{64}$/.test(key||'')||!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,200}\/exec$/.test(url||''))throw Error('WEBHOOK_SETUP_REQUIRED');
-  return discordDeliveryHash_(JSON.stringify([sheet,key,url]));
+  return discordDeliveryHash_(JSON.stringify(['receiver-v2',sheet,key,url]));
 }
 function DiscordWebhookProbeReady_(p,now,identity){
   const x=DiscordWebhookJson_(p.getProperty('DISCORD_WEBHOOK_PROBE'));
-  return !!x&&x.state==='HEAD_VERIFIED'&&x.identity===identity&&Number.isFinite(x.completedAt)&&x.completedAt<=now&&now-x.completedAt<=86400000;
+  return !!x&&x.state==='RECEIVER_VERIFIED'&&x.identity===identity&&Number.isFinite(x.completedAt)&&x.completedAt<=now&&now-x.completedAt<=86400000;
 }
 function discordWebhookProbeFetch_(url,method,body){
   const opts={method,muteHttpExceptions:true,followRedirects:false,validateHttpsCertificates:true};
@@ -326,7 +326,7 @@ function communityDiscordWebhookPreflight(){
     return {probe,url:p.getProperty('DISCORD_WEBHOOK_CALLBACK_URL'),key:p.getProperty('DISCORD_WEBHOOK_KEY')};
   });
   try{
-    if(discordWebhookProbeFetch_(armed.url,'get')!=='SBR Drive notification receiver v1')throw Error('WEBHOOK_CALLBACK_NOT_ISOLATED');
+    if(discordWebhookProbeFetch_(armed.url,'get')!=='SBR Drive notification receiver v2')throw Error('WEBHOOK_CALLBACK_NOT_ISOLATED');
     if(DiscordWebhookJson_(discordWebhookProbeFetch_(armed.url,'post',{kind:'probe'}))?.ok!==false)throw Error('WEBHOOK_CALLBACK_AUTH_FAILED');
     const x={kind:'probe',ts:Date.now(),nonce:armed.probe.nonce};x.sig=DiscordWebhookMac_(armed.key,DiscordWebhookProbeText_(x));
     if(DiscordWebhookJson_(discordWebhookProbeFetch_(armed.url,'post',x))?.ok!==true)throw Error('WEBHOOK_CALLBACK_REJECTED');
@@ -339,7 +339,7 @@ function communityDiscordWebhookPreflight(){
 function discordWebhookProbeWake_(e){
   return discordSchedulerLock_(()=>{
     const p=PropertiesService.getScriptProperties();
-    try{DiscordWebhookProbeFinish_(p,e,Date.now(),'HEAD_VERIFIED');}
+    try{DiscordWebhookProbeFinish_(p,e,Date.now(),'UNEXPECTED_HEAD_EXECUTION');}
     finally{for(const t of ScriptApp.getProjectTriggers())if(t.getHandlerFunction()==='discordWebhookProbeWake_'&&String(e?.triggerUid)===t.getUniqueId())ScriptApp.deleteTrigger(t);}
   });
 }

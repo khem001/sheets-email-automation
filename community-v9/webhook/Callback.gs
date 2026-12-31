@@ -9,7 +9,7 @@ function DiscordWebhookNewer_(a,b){b=b||'0';return a.length>b.length||a.length==
 function DiscordWebhookDirty_(old,now){const first=old&&Number.isSafeInteger(old.first)&&old.first<=now?old.first:now;return {first,last:now,at:Math.min(first+30000,now+10000)};}
 
 /** Callback-only deployment, not the private manager deployment. */
-function doGet(){return ContentService.createTextOutput('SBR Drive notification receiver v1');}
+function doGet(){return ContentService.createTextOutput('SBR Drive notification receiver v2');}
 function doPost(e){
   const reply=ok=>ContentService.createTextOutput(JSON.stringify({ok})).setMimeType(ContentService.MimeType.JSON),raw=e?.postData?.contents;
   if(typeof raw!=='string'||raw.length>2048)return reply(false);
@@ -19,6 +19,7 @@ function doPost(e){
   const l=LockService.getScriptLock();if(!l.tryLock(5000))return reply(false);
   try{
     if(probe)return reply(discordWebhookProbeAccept_(p,x,now));
+    if(!discordReceiverProofMatches_(p))return reply(false);
     const watch=DiscordWebhookJson_(p.getProperty('DISCORD_WEBHOOK_WATCH'));
     if(p.getProperty('DISCORD_WEBHOOK_ACTIVE')!=='true'||p.getProperty('DISCORD_ENABLED')!=='true'||!watch||watch.sheet!==p.getProperty('DISCORD_SHEET_ID')||watch.sheet!==p.getProperty('DISCORD_WEBHOOK_SHEET_ID'))return reply(true);
     const entry=[watch.current,watch.previous].find(w=>w&&w.id===x.channel&&w.resource===x.resource&&w.expires>now);
@@ -36,7 +37,7 @@ function doPost(e){
     entry.number=x.number;p.setProperty('DISCORD_WEBHOOK_WATCH',JSON.stringify(watch));return reply(true);
   }catch(_){return reply(false);}finally{l.releaseLock();}
 }
-function discordSchedulerWakeV9_(){throw Error('CALLBACK_ONLY_VERSION_MUST_NOT_BE_HEAD');}
+/** Scheduler handler is supplied by build-receiver.cjs from the same shared source. */
 
 
 function DiscordWebhookProbeText_(x){return ['drive-probe-v1',x.ts,x.nonce].join('\n');}
@@ -60,9 +61,30 @@ function discordWebhookProbeAccept_(p,x,now){
   catch(e){ScriptApp.deleteTrigger(t);throw e;}
   return true;
 }
-// If the public callback version rather than private HEAD executes a clock, fail preflight.
+// The deployed receiver is expected to execute its own clock. Verify actual read access without sending.
 function discordWebhookProbeWake_(e){
   const l=LockService.getScriptLock();if(!l.tryLock(5000))return;
-  try{DiscordWebhookProbeFinish_(PropertiesService.getScriptProperties(),e,Date.now(),'CALLBACK_VERSION_EXECUTED');}
+  try{
+    const p=PropertiesService.getScriptProperties(),probe=DiscordWebhookJson_(p.getProperty('DISCORD_WEBHOOK_PROBE')),now=Date.now();
+    if(!probe||probe.state!=='CALLBACK_ACCEPTED'||String(e?.triggerUid)!==probe.triggerId)return;
+    let state='RECEIVER_ACCESS_FAILED';
+    if(p.getProperty('DISCORD_ENABLED')==='false'&&probe.expires>=now){
+      try{
+        if(probe.identity!==discordWebhookProbeIdentity_(p))throw Error('WEBHOOK_IDENTITY_CHANGED');
+        const s=discordSchedulerSnapshot_(p,now);
+        if(!s||!Array.isArray(s.data?.items)||!s.receipts)throw Error('WEBHOOK_SNAPSHOT_INVALID');
+        state='RECEIVER_VERIFIED';
+      }catch(_){}
+    }
+    DiscordWebhookProbeFinish_(p,e,Date.now(),state);
+  }
   finally{try{for(const t of ScriptApp.getProjectTriggers())if(t.getHandlerFunction()==='discordWebhookProbeWake_'&&String(e?.triggerUid)===t.getUniqueId())ScriptApp.deleteTrigger(t);}finally{l.releaseLock();}}
+}
+
+// Proof is bound to the configured workbook, secret and receiver URL. Its 24h age limit
+// applies to activation, not to routine delivery after a successful activation.
+function discordReceiverProofMatches_(p){
+  try{const x=DiscordWebhookJson_(p.getProperty('DISCORD_WEBHOOK_PROBE'));
+    return !!x&&x.state==='RECEIVER_VERIFIED'&&x.identity===discordWebhookProbeIdentity_(p);
+  }catch(_){return false;}
 }
