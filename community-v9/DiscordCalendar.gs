@@ -211,12 +211,32 @@ function discordCalendarOwner_(){
   const a=Session.getActiveUser().getEmail(),b=Session.getEffectiveUser().getEmail();
   if(!a||!b||a.toLowerCase()!==b.toLowerCase())throw Error('ไม่มีสิทธิ์จัดการ Discord');
 }
+/** Use the current Google Sheets v4 REST schema for native tables and file chips.
+ * Keep OAuth on Google's fixed API origin. No relay, no writes, no secret in diagnostics. */
+function DiscordSheetsRead_(id,fields,ranges,stage,fetcher,token){
+  if(typeof id!=='string'||!/^[A-Za-z0-9_-]{10,180}$/.test(id)||!['TABLE_METADATA','SCHEDULE_CELLS','WELCOME_CELLS','RECEIPT_READBACK'].includes(stage))throw Error('SBR_SHEETS_READ_INVALID');
+  const url='https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(id)+'?fields='+encodeURIComponent(fields)+(ranges||[]).map(r=>'&ranges='+encodeURIComponent(r)).join('');
+  let response;try{response=fetcher(url,{method:'get',headers:{Authorization:'Bearer '+token},muteHttpExceptions:true,followRedirects:false,validateHttpsCertificates:true});}catch(_){throw Error('SBR_SHEETS_'+stage+'_NETWORK');}
+  const status=response.getResponseCode();
+  let body;try{body=JSON.parse(response.getContentText());}catch(_){throw Error('SBR_SHEETS_'+stage+'_HTTP_'+status+'_INVALID_RESPONSE');}
+  if(status!==200){
+    const reason=String(body?.error?.status||'');
+    const msg=String(body?.error?.message||'');
+    const detail=/invalid field selection|invalid field mask|cannot find field|unknown field/i.test(msg)?'_FIELD_MASK':/unable to parse range|range exceeds grid limits|invalid range/i.test(msg)?'_RANGE':'';
+    throw Error('SBR_SHEETS_'+stage+'_HTTP_'+status+(/^[A-Z_]{1,50}$/.test(reason)?'_'+reason:'')+detail);
+  }
+  if(!body||!Array.isArray(body.sheets))throw Error('SBR_SHEETS_'+stage+'_INVALID_RESPONSE');
+  return body;
+}
+function discordSheetsRead_(id,fields,ranges,stage){
+  return DiscordSheetsRead_(id,fields,ranges,stage,(url,opts)=>UrlFetchApp.fetch(url,opts),ScriptApp.getOAuthToken());
+}
 function discordCalendarReader_(options={}){
   return DiscordCalendarReader_(CommunityDiscordCore(),{
     scheduleTable:true,
-    tabs:id=>(Sheets.Spreadsheets.get(id,{fields:'sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),tables(range,columnProperties))'}).sheets||[]).map(s=>({...s.properties,tables:s.tables||[]})),
+    tabs:id=>(discordSheetsRead_(id,'sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),tables(range,columnProperties(columnIndex,columnType)))',[],'TABLE_METADATA').sheets||[]).map(s=>({...s.properties,tables:s.tables||[]})),
     cells:(id,tab)=>{
-      const result=Sheets.Spreadsheets.get(id,{ranges:["'"+tab.replace(/'/g,"''")+"'!"+(tab==='Welcome'?'A:I':'A:M')],fields:'sheets(data(startRow,startColumn,rowData(values(formattedValue,effectiveValue,userEnteredValue,hyperlink,chipRuns,textFormatRuns,userEnteredFormat(textFormat(link)),dataValidation)))'});
+      const result=discordSheetsRead_(id,'sheets(data(startRow,startColumn,rowData(values(formattedValue,effectiveValue,userEnteredValue,hyperlink,chipRuns,textFormatRuns,userEnteredFormat(textFormat(link)),dataValidation)))',["'"+tab.replace(/'/g,"''")+"'!"+(tab==='Welcome'?'A:I':'A:M')],tab==='Welcome'?'WELCOME_CELLS':'SCHEDULE_CELLS');
       if(!result.sheets||result.sheets.length!==1)throw Error('MONTH_READ_FAILED');
       return result.sheets[0].data||[];
     }
