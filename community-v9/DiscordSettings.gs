@@ -27,6 +27,18 @@ function DiscordSettingsHttpError_(status,body,path){
   const label=edge?'Discord ปฏิเสธคำขอจากเครือข่าย/API client':status===401?'Bot Token ไม่ถูกต้องหรือหมดอายุ':code===50001?'Bot ไม่มีสิทธิ์เข้าถึงทรัพยากร':code===50013?'Bot มีสิทธิ์ไม่เพียงพอ':code===10004?'Discord ไม่พบ Server':status===429?'Discord จำกัดคำขอ กรุณาลองใหม่ภายหลัง':status===403||status===404?'Discord ปฏิเสธการเข้าถึงหรือไม่พบทรัพยากร':'Discord ตอบกลับผิดปกติ';
   return label+' ['+route+' HTTP '+status+(code!==null?' / '+code:edge?' / EDGE_BLOCK':'')+']';
 }
+/** Dedicated authenticated transport. Never fall back to unsupported direct GAS calls. */
+function DiscordRelayTransport_(properties,fetcher,path,opts){
+  const base=String(properties.getProperty('DISCORD_RELAY_URL')||'').trim();
+  const key=String(properties.getProperty('DISCORD_RELAY_KEY')||'').trim();
+  if(!/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$/.test(base)||!/^[a-f0-9]{64}$/.test(key))throw Error('DISCORD_RELAY_CONFIG_REQUIRED');
+  if(typeof path!=='string'||!path.startsWith('/')||path.startsWith('//')||/[\r\n\\#]/.test(path))throw Error('DISCORD_RELAY_PATH_INVALID');
+  const headers={...(opts.headers||{}),'X-SBR-Relay-Key':key};
+  return fetcher(base+'/api/v10'+path,{...opts,headers,followRedirects:false,validateHttpsCertificates:true,escaping:false,muteHttpExceptions:true});
+}
+function discordRelayFetch_(path,opts){
+  return DiscordRelayTransport_(PropertiesService.getScriptProperties(),(url,options)=>UrlFetchApp.fetch(url,options),path,opts);
+}
 function discordSettingsService_(){
   const authorize=()=>{
     const active=Session.getActiveUser().getEmail();
@@ -36,7 +48,7 @@ function discordSettingsService_(){
   const lock=fn=>{const l=LockService.getScriptLock();if(!l.tryLock(5000))throw new Error('ระบบกำลังบันทึก กรุณาลองใหม่');try{return fn();}finally{l.releaseLock();}};
   const request=(token,path)=>{
     if(!/^\/(users\/@me(?:\/guilds\?limit=200)?|guilds\/\d{15,22}\/channels)$/.test(path))throw new Error('คำขอไม่ถูกต้อง');
-    let response;try{response=UrlFetchApp.fetch('https://discord.com/api/v10'+path,{method:'get',headers:{Authorization:'Bot '+token},muteHttpExceptions:true,followRedirects:false,validateHttpsCertificates:true});}catch(e){throw new Error('เชื่อมต่อ Discord ไม่สำเร็จ');}
+    let response;try{response=discordRelayFetch_(path,{method:'get',headers:{Authorization:'Bot '+token},muteHttpExceptions:true,followRedirects:false,validateHttpsCertificates:true});}catch(e){if(e?.message==='DISCORD_RELAY_CONFIG_REQUIRED')throw Error('ยังไม่ได้ตั้งค่า Discord Relay ใน Apps Script');throw new Error('เชื่อมต่อ Discord Relay ไม่สำเร็จ');}
     const code=response.getResponseCode();
     if(code!==200)throw new Error(DiscordSettingsHttpError_(code,response.getContentText(),path));
     try{return JSON.parse(response.getContentText());}catch(e){throw new Error('ข้อมูล Discord ไม่ถูกต้อง');}

@@ -61,7 +61,7 @@ function DiscordAutomationService_(d){
 function discordAutomationPermissionRead_(c){
   const get=path=>{
     let r;
-    try{r=UrlFetchApp.fetch('https://discord.com/api/v10'+path,{method:'get',headers:{Authorization:'Bot '+c.token},muteHttpExceptions:true,followRedirects:false,validateHttpsCertificates:true});}catch(_){throw Error('DISCORD_CONNECTION_FAILED');}
+    try{r=discordRelayFetch_(path,{method:'get',headers:{Authorization:'Bot '+c.token},muteHttpExceptions:true,followRedirects:false,validateHttpsCertificates:true});}catch(_){throw Error('DISCORD_CONNECTION_FAILED');}
     if(r.getResponseCode()!==200)throw Error('DISCORD_PERMISSION_CHECK_HTTP_'+r.getResponseCode());
     try{return JSON.parse(r.getContentText());}catch(_){throw Error('INVALID_PERMISSION_DATA');}
   };

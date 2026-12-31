@@ -154,7 +154,7 @@ function discordDeliveryService_(){
       if(image){opts.payload={payload_json:JSON.stringify({...payload,attachments:[{id:0,filename:image.getName()}]}),'files[0]':image};}
       else {opts.contentType='application/json';opts.payload=JSON.stringify(payload);}
     }
-    const response=UrlFetchApp.fetch('https://discord.com/api/v10'+path,opts);
+    const response=discordRelayFetch_(path,opts);
     const status=response.getResponseCode();let body={};
     try{body=JSON.parse(response.getContentText())||{};}catch(e){}
     const headers=response.getAllHeaders(),retryKey=Object.keys(headers).find(k=>k.toLowerCase()==='retry-after');
@@ -351,7 +351,7 @@ function discordReadActivityResult_(key,automatic){
     if(Date.now()-start>45000)throw Error('RESULT_READ_TIMEOUT');
     if(Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0)>Date.now())throw Error('RESULT_RATE_LIMIT');
     if(p.getProperty('DISCORD_BOT_ID')!==botId||p.getProperty('DISCORD_BOT_TOKEN')!==token||p.getProperty('DISCORD_SHEET_ID')!==sheet||p.getProperty('DISCORD_GUILD_ID')!==guildId||JSON.parse(p.getProperty('DISCORD_CHANNEL_MAP')||'{}').ACTIVITY!==channelId||automatic&&p.getProperty('DISCORD_ENABLED')!=='true')throw Error('RESULT_CONFIGURATION_CHANGED');
-    const r=UrlFetchApp.fetch('https://discord.com/api/v10'+path,{method:'get',headers:{Authorization:'Bot '+token},muteHttpExceptions:true,followRedirects:false,validateHttpsCertificates:true});
+    const r=discordRelayFetch_(path,{method:'get',headers:{Authorization:'Bot '+token},muteHttpExceptions:true,followRedirects:false,validateHttpsCertificates:true});
     let body;try{body=JSON.parse(r.getContentText());}catch(e){}
     const code=r.getResponseCode();
     if(code===429){

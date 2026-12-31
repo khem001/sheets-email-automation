@@ -24,4 +24,27 @@ const explain=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'DiscordSet
 const route='/guilds/'+ids[1]+'/channels';
 test('API client restriction separated from permission errors',()=>{assert.match(explain(403,'{"code":40333,"message":"internal network error"}',route),/CHANNEL_LIST HTTP 403 \/ 40333/);assert.match(explain(403,'error code: 1020',route),/EDGE_BLOCK/);assert.match(explain(403,'{"code":50001}',route),/50001/);assert.match(explain(403,'{"code":50013}',route),/50013/);assert.match(explain(404,'{"code":10004}',route),/10004/);});
 test('diagnostic never leaks upstream text or credentials',()=>{const x=explain(403,JSON.stringify({code:50001,message:t}),route);assert.ok(!x.includes(t));assert.ok(!explain(403,'<html>'+t+'</html>',route).includes(t));assert.match(explain(429,'{}','/users/@me/guilds?limit=200'),/SERVER_LIST HTTP 429/);});
-console.log(n+'/'+n+' passed');
+const transport=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'DiscordSettings.gs'),'utf8')+'\nDiscordRelayTransport_;');
+const key='a'.repeat(64),base='https://sbr-discord-relay.fixture.workers.dev',props={getProperty:k=>({DISCORD_RELAY_URL:base,DISCORD_RELAY_KEY:key})[k]};
+test('relay preserves request semantics and never sends secret to direct Discord',()=>{let seen;const result=transport(props,(url,opts)=>{seen={url,opts};return 'response';},route,{method:'get',headers:{Authorization:'Bot '+t}});assert.equal(result,'response');assert.equal(seen.url,base+'/api/v10'+route);assert.equal(seen.opts.headers['X-SBR-Relay-Key'],key);assert.equal(seen.opts.followRedirects,false);assert.equal(seen.opts.escaping,false);});
+test('invalid relay config fails closed without fetching',()=>{let count=0;for(const bad of ['https://discord.com','https://foo.bar.workers.dev.evil.invalid','http://foo.bar.workers.dev','https://foo.bar.workers.dev/path'])assert.throws(()=>transport({getProperty:k=>k==='DISCORD_RELAY_URL'?bad:key},()=>count++,route,{}));assert.equal(count,0);});
+async function workerTests(){
+ const {handleDiscordRelay}=await import('../discord-relay/worker.mjs');
+ const env={SBR_RELAY_KEY:key};let calls=0,last;
+ const fake=async(url,opts)=>{calls++;last={url,opts};return new Response('{"code":40333}',{status:403,headers:{'Content-Type':'application/json','Retry-After':'2'}});};
+ const request=(path,method='GET',secret=key,body)=>new Request(base+path,{method,headers:{Authorization:'Bot '+t,'X-SBR-Relay-Key':secret,...(body?{'Content-Type':'application/json'}:{})},body});
+ assert.equal((await handleDiscordRelay(request('/api/v10'+route,'GET','b'.repeat(64)),env,fake)).status,401);
+ assert.equal((await handleDiscordRelay(request('/api/v10/users/@me','DELETE'),env,fake)).status,404);
+ assert.equal((await handleDiscordRelay(request('/api/v10/channels/'+ids[2]+'/messages/'+ids[3],'DELETE'),env,fake)).status,404);
+ assert.equal(calls,0);
+ const read=await handleDiscordRelay(request('/api/v10'+route),env,fake);assert.equal(read.status,403);assert.equal(await read.text(),'{"code":40333}');assert.equal(read.headers.get('Retry-After'),'2');assert.equal(last.url,'https://discord.com/api/v10'+route);assert.equal(last.opts.headers.get('Authorization'),'Bot '+t);assert.equal(last.opts.headers.get('X-SBR-Relay-Key'),null);assert.equal(last.opts.redirect,'manual');
+ const post='/api/v10/channels/'+ids[2]+'/messages',payload='{"content":"fixture","nonce":"fixture","enforce_nonce":true}';
+ await handleDiscordRelay(request(post,'POST',key,payload),env,fake);assert.equal(new TextDecoder().decode(last.opts.body),payload);
+ const reaction='/api/v10/channels/'+ids[2]+'/messages/'+ids[3]+'/reactions/'+encodeURIComponent('👍')+'/@me';
+ await handleDiscordRelay(request(reaction,'PUT'),env,fake);assert.equal(last.opts.method,'PUT');
+ const voters='/api/v10/channels/'+ids[2]+'/polls/'+ids[3]+'/answers/1?limit=100&after='+ids[4];await handleDiscordRelay(request(voters),env,fake);assert.ok(last.url.endsWith('after='+ids[4]));
+ assert.equal((await handleDiscordRelay(request('/api/v10'+route),env,async()=>new Response(null,{status:302,headers:{Location:'https://evil.invalid'}}))).status,502);
+ assert.equal((await handleDiscordRelay(request(post,'POST',key,payload),env,async()=>{throw Error('uncertain');})).status,502);
+ console.log('PASS authenticated worker allowlist, delivery body, reaction/poll read, rate headers, no redirect');
+}
+workerTests().then(()=>console.log(n+'/'+n+' settings tests plus worker checks passed')).catch(e=>{console.error(e);process.exitCode=1;});
