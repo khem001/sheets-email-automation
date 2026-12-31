@@ -52,4 +52,6 @@ test('scheduler resolves all receipts and preparation stamps from one property s
  assert.equal(r.receipts['sheet|doc0'].state,'SENT');assert.equal(r.prepared['sheet|doc1'],now);
  assert.equal(r.resultJobs.length,1);assert.equal(r.data.items.length,49);
 });
+test('daily terminal receipt still schedules next occurrence on same timer',()=>{const a={key:'sheet|WELCOME_2027-01-02',when:now,enabled:true,recurring:true},b={...a,key:'sheet|WELCOME_2027-01-03',when:now+86400000};const r=p([a,b],{[a.key]:{state:'SENT'}},now);assert.equal(r.at,b.when-120000);assert.equal(r.actions.length,0);const prep=vm.runInContext('DiscordPrepIdentity_',ctx);assert.equal(prep(a),prep(b));});
+test('Welcome source edits replan but latest receipt columns do not',()=>{assert.equal(relevant({...event,tab:'Welcome',firstColumn:5,lastColumn:5},'w','Jan'),true);assert.equal(relevant({...event,tab:'Welcome',firstColumn:6,lastColumn:9},'w','Jan'),false);});
 console.log(n+'/'+n+' passed');

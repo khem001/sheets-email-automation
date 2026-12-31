@@ -87,11 +87,12 @@ function discordSchedulerSnapshot_(p,now){
   if(snapshot.DISCORD_SHEET_ID!==id)throw Error('SHEET_CONFIGURATION_CHANGED');
   return DiscordSchedulerBuildSnapshot_(data,snapshot,id,discordDeliveryReceiptKey_,discordDeliveryHash_);
 }
+function DiscordPrepIdentity_(i){return i.recurring?i.key.replace(/WELCOME_\d{4}-\d{2}-\d{2}$/,'WELCOME_DAILY'):i.key;}
 function DiscordSchedulerBuildSnapshot_(data,snapshot,id,receiptKey,hash){
   const receipts={},prepared={};
   for(const i of data.items){
     const r=snapshot[receiptKey(i.key)];if(r)receipts[i.key]=JSON.parse(r);
-    const stamp=snapshot['DC_PREP_'+hash(i.key)];if(stamp)prepared[i.key]=Number(stamp);
+    const stamp=snapshot['DC_PREP_'+hash(DiscordPrepIdentity_(i))];if(stamp)prepared[i.key]=Number(stamp);
   }
   return {data,receipts,prepared,resultJobs:DiscordPendingResultJobs_(snapshot,id)};
 }
@@ -126,7 +127,7 @@ function discordSchedulerWakeV9_(e){
       if(a.action==='PREPARE'){
         const i=s.data.items.find(x=>x.key===a.key);
         // Metadata-only preparation: body and image remain deferred until dispatch.
-        if(i&&i.enabled)p.setProperty('DC_PREP_'+discordDeliveryHash_(i.key),String(i.when));
+        if(i&&i.enabled)p.setProperty('DC_PREP_'+discordDeliveryHash_(DiscordPrepIdentity_(i)),String(i.when));
       }else if(a.action==='COLLECT_RESULT'){
         try{discordCollectActivityDue_(a.key);}catch(e){return;} // retain bounded recovery wake; result failures cannot pause posting.
       }else{
@@ -143,9 +144,8 @@ function discordSchedulerWakeV9_(e){
 
 /** Sheet-edit filter. Do not rescan on edits unrelated to the calendar source columns. */
 function DiscordCalendarEditRelevant_(event,workbookId,monthName){
-  return !!event&&event.workbookId===workbookId&&event.tab===monthName&&
-    Number.isInteger(event.firstColumn)&&Number.isInteger(event.lastColumn)&&
-    ((event.firstColumn<=7&&event.lastColumn>=1)||(event.firstColumn<=13&&event.lastColumn>=13));
+  return !!event&&event.workbookId===workbookId&&Number.isInteger(event.firstColumn)&&Number.isInteger(event.lastColumn)&&
+    (event.tab==='Welcome'?event.firstColumn<=5&&event.lastColumn>=1:event.tab===monthName&&((event.firstColumn<=7&&event.lastColumn>=1)||(event.firstColumn<=13&&event.lastColumn>=13)));
 }
 function discordSchedulerEditV9_(e){
   if(!e||!e.source||!e.range)return;
@@ -153,7 +153,7 @@ function discordSchedulerEditV9_(e){
   if(p.getProperty('DISCORD_ENABLED')!=='true'||String(e.triggerUid||'')!==p.getProperty('DISCORD_SCHEDULER_EDIT_UID_V9'))return;
   const workbookId=p.getProperty('DISCORD_SHEET_ID'),now=Date.now(),sheet=e.range.getSheet();
   let monthName;
-  try{monthName=DiscordScheduleMonth_(CommunityDiscordCore(),[sheet.getName()],now);}catch(_){return;}
+  try{monthName=sheet.getName()==='Welcome'?'Welcome':DiscordScheduleMonth_(CommunityDiscordCore(),[sheet.getName()],now);}catch(_){return;}
   if(!DiscordCalendarEditRelevant_({workbookId:e.source.getId(),tab:sheet.getName(),firstColumn:e.range.getColumn(),lastColumn:e.range.getLastColumn()},workbookId,monthName))return;
   try{discordSchedulerReplanV9_();}catch(e){discordAutomationFailClosed_('REPLAN_REQUIRED');}
 }

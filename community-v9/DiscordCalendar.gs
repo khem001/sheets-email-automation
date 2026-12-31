@@ -27,9 +27,46 @@ function DiscordCalendarReader_(core, deps) {
     return n===undefined?String(c&&c.formattedValue||'').trim():String(n);
   }
   function has(c){return !!(c&&(c.formattedValue||c.hyperlink||(c.chipRuns||[]).length||(c.textFormatRuns||[]).length||c.userEnteredValue));}
+  // A single recurring source row, immutable occurrence identity per Bangkok civil day.
+  function readWelcome(workbook,now,selected,options={}){
+    const result={items:[],errors:[]},err=code=>{result.errors.push({tab:'Welcome',row:2,code,blocking:false});return result;};
+    if(!selected)return result;
+    if(selected.gridProperties?.columnCount<9)return err('WELCOME_SETUP_REQUIRED');
+    const grid=[];
+    for(const block of deps.cells(workbook,'Welcome')){
+      if((block.startColumn||0)!==0)return err('WELCOME_LAYOUT_INVALID');
+      (block.rowData||[]).forEach((r,i)=>{grid[(block.startRow||0)+i]=r.values||[];});
+    }
+    const val=c=>String(c?.formattedValue??c?.userEnteredValue?.stringValue??'').trim(),row=grid[1]||[];
+    if(DiscordWelcomeHeaders_().some((h,i)=>val(grid[0]?.[i])!==h)||grid.slice(2).some(r=>r?.slice(0,5).some(has)))return err('WELCOME_LAYOUT_INVALID');
+    const title=val(row[0]),checked=row[4]?.userEnteredValue?.boolValue;
+    const table=(selected.tables||[]).find(t=>{const g=t.range||{};return 1>(g.startRowIndex||0)&&1<g.endRowIndex&&4>=(g.startColumnIndex||0)&&4<g.endColumnIndex;});
+    const typed=table?.columnProperties?.find(c=>(c.columnIndex||0)===4-(table.range.startColumnIndex||0));
+    const checkboxKind=table?(typed?.columnType==='BOOLEAN'?'TABLE_BOOLEAN':'TABLE_INVALID'):'CELL';
+    const valid=typeof checked==='boolean'&&(checkboxKind==='TABLE_BOOLEAN'||checkboxKind==='CELL'&&row[4]?.dataValidation?.condition?.type==='BOOLEAN'&&!(row[4].dataValidation.condition.values||[]).length);
+    if(!title||!valid)return err('WELCOME_SETUP_REQUIRED');
+    const days=options.key?[now]:[now,now+86400000];
+    let docId=null,imageId=null,sourceError=null;
+    try{docId=cellLink(row[2],'doc');imageId=cellLink(row[3],'image');}catch(e){sourceError=e.message;}
+    const lastSent=val(row[6]),lastLink=val(row[7]),lastDay=lastSent.match(/^(\d{4}-\d{2}-\d{2})(?: |$)/)?.[1]||null;
+    for(const ms of days){
+      const m=core.monthAt(ms),day=DiscordWelcomeDay_(core,ms),key=workbook+'|WELCOME_'+day;
+      if(options.key&&options.key!==key)continue;
+      let when;
+      try{when=DiscordScheduleWhen_({formattedValue:day},row[1],m);}catch(e){return err('WELCOME_TIME_REQUIRED');}
+      const deliveryEvidence=!!((lastSent||lastLink)&&(!lastDay||lastDay>=day));
+      result.items.push({key,row:2,sheetId:selected.sheetId,tab:'Welcome',when,channel:'WELCOME',format:1,title,docId,imageId,enabled:checked===true,sourceError,deliveryEvidence,existingMessage:lastDay===day?lastLink:'',lastDay,checkboxKind,table:true,recurring:true});
+    }
+    if(sourceError)err(sourceError);
+    return result;
+  }
   function readSchedule(workbook,now,options={}) {
     if(typeof workbook!=='string'||!idPattern.test(workbook))throw Error('INVALID_WORKBOOK');
-    const metadata=deps.tabs(workbook),tab=DiscordScheduleMonth_(core,metadata.map(t=>t.title),now),selected=metadata.find(t=>t.title===tab);
+    const metadata=deps.tabs(workbook),welcome=metadata.find(t=>t.title==='Welcome');
+    if(options.key&&options.key.startsWith(workbook+'|WELCOME_')){
+      const r=readWelcome(workbook,now,welcome,options);return {tab:'Welcome',...r};
+    }
+    const tab=DiscordScheduleMonth_(core,metadata.map(t=>t.title),now),selected=metadata.find(t=>t.title===tab);
     const blocks=deps.cells(workbook,tab),errors=[],items=[],ids=new Map(),month=core.monthAt(now);
     const val=c=>c?.formattedValue??c?.effectiveValue?.stringValue??String(c?.effectiveValue?.numberValue??'');
     const entered=c=>c?.userEnteredValue||{}, checkbox=c=>entered(c).boolValue;
@@ -70,6 +107,7 @@ function DiscordCalendarReader_(core, deps) {
       if(ids.get(i.docId)!==1){errors.push({row:i.row,code:'DUPLICATE_DOC',blocking:i.enabled&&i.when+300000>=now});return false;}
       return !options.key||options.key===i.key;
     });
+    if(!options.key&&welcome){const daily=readWelcome(workbook,now,welcome);accepted.push(...daily.items);errors.push(...daily.errors);}
     accepted.sort((a,b)=>a.when-b.when||a.row-b.row);
     return {tab,items:accepted,errors};
   }
@@ -136,6 +174,8 @@ function DiscordCalendarReader_(core, deps) {
 }
 
 /** Native monthly SBR Discord table. Dates are Bangkok civil dates, not Doc-title guesses. */
+function DiscordWelcomeHeaders_(){return ['หัวข้อ','เวลา','Link File Copy','Link File Pic','เปิดใช้งาน','สถานะการส่งล่าสุด','วันและเวลาที่ส่งล่าสุด','ลิงก์ข้อความล่าสุด','ข้อผิดพลาด'];}
+function DiscordWelcomeDay_(core,ms){const d=core.monthAt(ms);return d.year+'-'+String(d.month).padStart(2,'0')+'-'+String(d.day).padStart(2,'0');}
 function DiscordScheduleHeaders_(){return ['วันที่','เวลากำหนดส่ง','ห้อง','หัวข้อ','รูปแบบ','Link File Copy','Link File Pic','สถานะ','เวลาส่งจริง','ลิงก์โพสต์ Discord','ผลโพล','ข้อผิดพลาด','เปิดใช้งาน'];}
 function DiscordScheduleMonth_(core,names,ms){
   const d=core.monthAt(ms),name=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.month-1]+' '+d.year;
@@ -171,7 +211,7 @@ function discordCalendarReader_(options={}){
     scheduleTable:true,
     tabs:id=>(Sheets.Spreadsheets.get(id,{fields:'sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),tables(range,columnProperties))'}).sheets||[]).map(s=>({...s.properties,tables:s.tables||[]})),
     cells:(id,tab)=>{
-      const result=Sheets.Spreadsheets.get(id,{ranges:["'"+tab.replace(/'/g,"''")+"'!A:M"],fields:'sheets(data(startRow,startColumn,rowData(values(formattedValue,effectiveValue,userEnteredValue,hyperlink,chipRuns,textFormatRuns,userEnteredFormat(textFormat(link)),dataValidation)))'});
+      const result=Sheets.Spreadsheets.get(id,{ranges:["'"+tab.replace(/'/g,"''")+"'!"+(tab==='Welcome'?'A:I':'A:M')],fields:'sheets(data(startRow,startColumn,rowData(values(formattedValue,effectiveValue,userEnteredValue,hyperlink,chipRuns,textFormatRuns,userEnteredFormat(textFormat(link)),dataValidation)))'});
       if(!result.sheets||result.sheets.length!==1)throw Error('MONTH_READ_FAILED');
       return result.sheets[0].data||[];
     }
@@ -213,14 +253,14 @@ function discordSetPostEnabled(key,enabled){
     if(typeof key!=='string'||!key.startsWith(id+'|')||! /^[A-Za-z0-9_-]{10,180}$/.test(key.slice(id.length+1)))throw Error('รหัสโพสต์ไม่ถูกต้อง');
     const receipt=discordHistoryStore_(p).read(key);
     if(receipt&&(receipt.messageId||receipt.pollId||['SENT','SENDING','REVIEW_REQUIRED','PARTIAL','REJECTED','EXPIRED'].includes(receipt.state)))throw Error('โพสต์นี้มีหลักฐานการส่งแล้วหรืออยู่ระหว่างตรวจสอบ');
-    const now=Date.now(),item=discordCalendarReader_().read(id,now,{key}).items.find(i=>i.key===key);
+    const now=Date.now(),all=discordCalendarReader_().read(id,now),item=all.items.find(i=>i.key===key);
     if(!item||item.deliveryEvidence&&!receipt)throw Error('ไม่พบโพสต์ที่แก้ไขได้');
     if(item.checkboxKind==='TABLE_INVALID')throw Error('SBR_CHECKBOX_COLUMN_TYPE_REQUIRED');
     const cell={userEnteredValue:{boolValue:enabled}};
     if(item.checkboxKind!=='TABLE_BOOLEAN')cell.dataValidation={condition:{type:'BOOLEAN'},strict:true,showCustomUi:true};
-    const request={updateCells:{range:{sheetId:item.sheetId,startRowIndex:item.row-1,endRowIndex:item.row,startColumnIndex:12,endColumnIndex:13},rows:[{values:[cell]}],fields:item.checkboxKind==='TABLE_BOOLEAN'?'userEnteredValue':'userEnteredValue,dataValidation'}};
+    const request={updateCells:{range:{sheetId:item.sheetId,startRowIndex:item.row-1,endRowIndex:item.row,startColumnIndex:item.recurring?4:12,endColumnIndex:item.recurring?5:13},rows:[{values:[cell]}],fields:item.checkboxKind==='TABLE_BOOLEAN'?'userEnteredValue':'userEnteredValue,dataValidation'}};
     Sheets.Spreadsheets.batchUpdate({requests:[request]},id);
-    const confirmed=discordCalendarReader_().read(id,now,{key}).items.find(i=>i.key===key);
+    const confirmed=discordCalendarReader_().read(id,item.when,{key}).items.find(i=>i.key===key);
     if(!confirmed||confirmed.row!==item.row||confirmed.enabled!==enabled||confirmed.deliveryEvidence&&!receipt)throw Error('CHECKBOX_WRITE_REVIEW_REQUIRED');
     return receipt?.state||(confirmed.sourceError?'REVIEW_REQUIRED':enabled?'PENDING':'CANCELLED');
   });

@@ -9,7 +9,7 @@ function DiscordDelivery_(core,d){
       if(receipt&&receipt.key!==key)throw Error('RECEIPT_KEY_MISMATCH');
       if(receipt&&terminal.includes(receipt.state))return receipt;
       const persist=(state,extra={})=>{
-        receipt={...(item?{when:item.when,format:item.format,channelRole:item.channel}:{}),...receipt,...extra,key,state,updatedAt:d.now()};
+        receipt={...(item?{when:item.when,format:item.format,channelRole:item.channel,...(item.recurring?{recurring:true,docId:item.docId,imageId:item.imageId}: {})}:{}),...receipt,...extra,key,state,updatedAt:d.now()};
         if(state==='SENT'&&!receipt.resultJob){
           const spec=receipt.resultSpec;
           if(spec&&Number.isInteger(spec.hours)&&spec.hours>=1&&spec.hours<=168&&(spec.poll||spec.emojis?.length)){
@@ -171,7 +171,7 @@ function discordDeliveryService_(){
     enabled:(key,c)=>{
       if(p.getProperty('DISCORD_ENABLED')!=='true'||p.getProperty('DISCORD_BOT_ID')!==c.botId||p.getProperty('DISCORD_GUILD_ID')!==c.guildId||p.getProperty('DISCORD_SHEET_ID')!==c.sheetId||p.getProperty('DISCORD_HISTORY_SHEET_ID')!==c.sheetId||!resolved)return false;
       const latest=discordCalendarReader_().read(c.sheetId,resolved.when,{key}).items.find(i=>i.key===key);
-      return !!(latest&&latest.enabled&&!latest.sourceError&&latest.when===resolved.when&&latest.channel===resolved.channel&&latest.format===resolved.format&&latest.imageId===resolved.imageId);
+      return !!(latest&&latest.enabled&&!latest.sourceError&&latest.when===resolved.when&&latest.channel===resolved.channel&&latest.format===resolved.format&&latest.imageId===resolved.imageId&&latest.docId===resolved.docId);
     },
     resolve:key=>{const id=p.getProperty('DISCORD_SHEET_ID');if(!id||!key.startsWith(id+'|'))return null;return resolved=discordCalendarReader_().read(id,Date.now(),{key}).items.find(i=>i.key===key)||null;},
     read:key=>history.read(key),
