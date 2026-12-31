@@ -61,7 +61,7 @@ function CommunityDiscordCore() {
   }
   function payload(item,content,opts={}){
     const raw=String(content), parsed=(item.channel==='ACTIVITY'||item.format===2)?choices(raw,item.format===2):{answers:[]};
-    const text=discordFormatLinks_(raw,opts.linkRuns||[]).replace(/^([ \t]*)คำถามโหวต:[ \t]*/gm,'$1').trim();if(!text||text.length>2000)throw Error('Invalid message length');
+    const text=discordFormatLinks_(raw,opts.linkRuns||[],opts.guildId).replace(/^([ \t]*)คำถามโหวต:[ \t]*/gm,'$1').trim();if(!text||text.length>2000)throw Error('Invalid message length');
     const mentions=/(^|\s)@everyone(\s|$)/.test(raw)?['everyone']:[];
     const msg={content:text,flags:4,allowed_mentions:{parse:mentions}}; // SUPPRESS_EMBEDS
     return {message:msg,poll:item.format===2?{poll:poll(raw.trim(),opts),allowed_mentions:{parse:[]}}:null,imageId:item.imageId,reactions:parsed.answers.map(a=>a.emoji)};
@@ -76,11 +76,16 @@ function CommunityDiscordCore() {
 }
 
 
-/** Preserve explicit Discord markup; wrap only unambiguous bare HTTP(S) tokens.
- * The message flag suppresses previews even for ambiguous URLs left verbatim.
- */
-function discordFormatLinks_(source,runs){
-  const protectedParts=/\x60{3}[\s\S]*?(?:\x60{3}|$)|\x60[^\x60\r\n]*\x60|<https?:\/\/[^\s<>]+>|\[(?:\\.|[^\]\\\r\n])+\]\((?:<https?:\/\/[^\s<>]+>|https?:\/\/(?:[^\s()<>]+|\([^()\s]*\))+)\)/gi;
+/** Convert only a canonical room URL belonging to the configured server.
+ * Message links, invite links, other servers and unknown targets stay URLs.
+ * No network lookup or inferred room name is needed. */
+function discordRoomMention_(url,guildId){
+  const m=/^https:\/\/(?:discord\.com|discordapp\.com)\/channels\/(\d{15,22})\/(\d{15,22})\/?$/i.exec(url);
+  return m&&m[1]===guildId?'<#'+m[2]+'>':null;
+}
+/** Preserve explicit Discord markup and suppress website previews. */
+function discordFormatLinks_(source,runs,guildId){
+  const protectedParts=/\x60{3}[\s\S]*?(?:\x60{3}|$)|\x60[^\x60\r\n]*\x60|<#\d{15,22}>|<https?:\/\/[^\s<>]+>|\[(?:\\.|[^\]\\\r\n])+\]\((?:<https?:\/\/[^\s<>]+>|https?:\/\/(?:[^\s()<>]+|\([^()\s]*\))+)\)/gi;
   const parts=text=>Array.from(text.matchAll(new RegExp(protectedParts.source,'gi')),m=>[m.index,m.index+m[0].length]);
   const overlaps=(ranges,a,b)=>ranges.some(r=>a<r[1]&&b>r[0]);
   const safeUrl=url=>/^https?:\/\/[^\s<>"\\\x60]+$/i.test(url);
@@ -98,18 +103,25 @@ function discordFormatLinks_(source,runs){
       const m=line.match(/^(\s*)(.*?)(\s*)$/);
       const escaped=m[2].replace(/([\\\[\]])/g,'\\$1');
       // For an ambiguous destination keep its exact URL instead of breaking Markdown.
-      const linked=/[()]/.test(url)?m[2]+' <'+url+'>':'['+escaped+']('+url+')';
+      const linked=discordRoomMention_(url,guildId)||(/[()]/.test(url)?m[2]+' <'+url+'>':'['+escaped+']('+url+')');
       return m[1]+linked+m[3];
     }).join('');
     text=text.slice(0,start)+replacement+text.slice(end);
   }
+  // Recognize explicit Markdown/angle-wrapped room URLs, but never rewrite code.
+  text=text.replace(new RegExp(protectedParts.source,'gi'),(part,offset)=>{
+    if(part.charCodeAt(0)===96||offset>0&&text[offset-1]==='\\')return part;
+    const angle=/^<(https?:\/\/[^\s<>]+)>$/i.exec(part);
+    const masked=/\]\(<?(https?:\/\/[^\s<>()]+)>?\)$/i.exec(part);
+    return discordRoomMention_(angle?.[1]||masked?.[1]||'',guildId)||part;
+  });
   const spans=parts(text);
   return text.replace(/https?:\/\/[^\s<>]+/gi,(url,offset)=>{
     if(overlaps(spans,offset,offset+url.length))return url;
     // Avoid changing punctuation, markdown delimiters, or uncertain URL boundaries.
     if(offset>0&&!/\s/.test(text[offset-1]))return url;
     if(!safeUrl(url)||/[\[\]{}*|]/.test(url)||/[.,;:!?)}'"]$/.test(url))return url;
-    return '<'+url+'>';
+    return discordRoomMention_(url,guildId)||'<'+url+'>';
   });
 }
 

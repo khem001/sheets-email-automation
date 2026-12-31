@@ -188,7 +188,7 @@ function discordDeliveryService_(){
       const hours=Number(p.getProperty('DISCORD_POLL_HOURS')||24),multiselect=p.getProperty('DISCORD_POLL_MULTI')==='true';
       const reactionHours=Number(p.getProperty('DISCORD_REACTION_HOURS')||24);
       if(!Number.isInteger(reactionHours)||reactionHours<1||reactionHours>168)throw Error('INVALID_REACTION_DURATION');
-      const out=core.payload(item,source.text,{hours,multiselect,linkRuns:source.linkRuns});
+      const out=core.payload(item,source.text,{hours,multiselect,linkRuns:source.linkRuns,guildId:c.guildId});
       let image=null,imageHash='';
       if(out.imageId){
         const f=DriveApp.getFileById(out.imageId),type=f.getMimeType(),ext={'image/png':'png','image/jpeg':'jpg','image/gif':'gif','image/webp':'webp'}[type];
