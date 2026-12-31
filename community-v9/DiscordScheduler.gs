@@ -155,5 +155,5 @@ function discordSchedulerEditV9_(e){
   let monthName;
   try{monthName=DiscordScheduleMonth_(CommunityDiscordCore(),[sheet.getName()],now);}catch(_){return;}
   if(!DiscordCalendarEditRelevant_({workbookId:e.source.getId(),tab:sheet.getName(),firstColumn:e.range.getColumn(),lastColumn:e.range.getLastColumn()},workbookId,monthName))return;
-  discordSchedulerReplanV9_();
+  try{discordSchedulerReplanV9_();}catch(e){discordAutomationFailClosed_('REPLAN_REQUIRED');}
 }

@@ -207,32 +207,35 @@ function discordSetCalendarSource(id){
 function discordSetPostEnabled(key,enabled){
   discordCalendarOwner_();
   if(typeof enabled!=='boolean')throw Error('สถานะไม่ถูกต้อง');
-  discordSchedulerLock_(()=>{
+  const state=discordSchedulerLock_(()=>{
     const p=PropertiesService.getScriptProperties(),id=p.getProperty('DISCORD_SHEET_ID');
     if(!id||p.getProperty('DISCORD_SOURCE_LAYOUT')!=='SBR_TABLE_V1')throw Error('เชื่อมไฟล์ SBR Discord ก่อน');
     if(typeof key!=='string'||!key.startsWith(id+'|')||! /^[A-Za-z0-9_-]{10,180}$/.test(key.slice(id.length+1)))throw Error('รหัสโพสต์ไม่ถูกต้อง');
     const receipt=discordHistoryStore_(p).read(key);
-    if(receipt&&(receipt.messageId||receipt.pollId||['SENT','SENDING','REVIEW_REQUIRED','PARTIAL'].includes(receipt.state)))throw Error('โพสต์นี้มีหลักฐานการส่งแล้วหรืออยู่ระหว่างตรวจสอบ');
+    if(receipt&&(receipt.messageId||receipt.pollId||['SENT','SENDING','REVIEW_REQUIRED','PARTIAL','REJECTED','EXPIRED'].includes(receipt.state)))throw Error('โพสต์นี้มีหลักฐานการส่งแล้วหรืออยู่ระหว่างตรวจสอบ');
     const now=Date.now(),item=discordCalendarReader_().read(id,now,{key}).items.find(i=>i.key===key);
-    if(!item||item.deliveryEvidence)throw Error('ไม่พบโพสต์ที่แก้ไขได้');
+    if(!item||item.deliveryEvidence&&!receipt)throw Error('ไม่พบโพสต์ที่แก้ไขได้');
     if(item.checkboxKind==='TABLE_INVALID')throw Error('SBR_CHECKBOX_COLUMN_TYPE_REQUIRED');
     const cell={userEnteredValue:{boolValue:enabled}};
     if(item.checkboxKind!=='TABLE_BOOLEAN')cell.dataValidation={condition:{type:'BOOLEAN'},strict:true,showCustomUi:true};
     const request={updateCells:{range:{sheetId:item.sheetId,startRowIndex:item.row-1,endRowIndex:item.row,startColumnIndex:12,endColumnIndex:13},rows:[{values:[cell]}],fields:item.checkboxKind==='TABLE_BOOLEAN'?'userEnteredValue':'userEnteredValue,dataValidation'}};
     Sheets.Spreadsheets.batchUpdate({requests:[request]},id);
     const confirmed=discordCalendarReader_().read(id,now,{key}).items.find(i=>i.key===key);
-    if(!confirmed||confirmed.row!==item.row||confirmed.enabled!==enabled||confirmed.deliveryEvidence)throw Error('CHECKBOX_WRITE_REVIEW_REQUIRED');
+    if(!confirmed||confirmed.row!==item.row||confirmed.enabled!==enabled||confirmed.deliveryEvidence&&!receipt)throw Error('CHECKBOX_WRITE_REVIEW_REQUIRED');
+    return receipt?.state||(confirmed.sourceError?'REVIEW_REQUIRED':enabled?'PENDING':'CANCELLED');
   });
   if(PropertiesService.getScriptProperties().getProperty('DISCORD_ENABLED')==='true'){
     try{discordSchedulerReplanV9_();}
-    catch(e){discordAutomationFailClosed_('REPLAN_REQUIRED');return {key,enabled,postingPaused:true};}
+    catch(e){discordAutomationFailClosed_('REPLAN_REQUIRED');return {key,enabled,state,postingPaused:true};}
   }
-  return {key,enabled};
+  return {key,enabled,state};
 }
 /** Explicit refresh after API-based plan imports (Google API edits do not invoke onEdit). */
 function discordRefreshSchedule(){
   discordCalendarOwner_();
-  if(PropertiesService.getScriptProperties().getProperty('DISCORD_ENABLED')==='true')discordSchedulerReplanV9_();
+  if(PropertiesService.getScriptProperties().getProperty('DISCORD_ENABLED')==='true'){
+    try{discordSchedulerReplanV9_();}catch(e){discordAutomationFailClosed_('REPLAN_REQUIRED');throw Error('หยุดการโพสต์ชั่วคราว · ตรวจสอบกำหนดการก่อนเปิดใหม่');}
+  }
   return {ok:true};
 }
 

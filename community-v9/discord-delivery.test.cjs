@@ -164,4 +164,5 @@ test('finalized poll cannot bypass longer Reaction duration',()=>{const f=result
 test('shorter Reaction duration cannot bypass actual poll expiry',()=>{const f=resultFixture();f.receipt.resultSpec.reactionHours=1;f.now=f.receipt.when+2*3600000;assert.equal(f.run().notBefore,f.receipt.when+86400000);});
 test('invalid saved Reaction duration fails closed',()=>{const f=resultFixture();f.receipt.resultSpec.reactionHours=0;assert.throws(f.run,/RESULT_REACTION_DURATION_INVALID/);assert.equal(f.reads,0);});
 test('legacy combined receipt keeps original poll-only deadline',()=>{const f=resultFixture();f.now=f.receipt.when+3600000;f.poll.poll.expiry=new Date(f.now).toISOString();assert.equal(f.run().participants,3);});
+test('checkbox rechecked after durable SENDING before network; no send on opt-out',()=>{const f=fixture(3);f.failWrite=r=>{if(r.state==='SENDING')f.canSend=false;return false;};const result=f.run();assert.equal(result.state,'RETRY_LATER');assert.equal(result.reason,'DISABLED_BEFORE_SEND');assert.equal(f.sends.length,0);assert.equal(f.record.attempts.message,0);});
 console.log(n+'/'+n+' passed');

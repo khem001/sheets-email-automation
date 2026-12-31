@@ -54,7 +54,7 @@ function CommunityDiscordReadModel_(d){
       const data=d.calendar(force===true);
       return {connected:true,tab:data.tab,errors:data.errors,items:data.items.map(i=>{
         const r=receipt(p[d.receiptKey(i.key)]);
-        return {key:i.key,when:i.when,channel:i.channel,format:i.format,title:i.title,enabled:i.enabled,state:r?r.state:i.deliveryEvidence||i.sourceError?'REVIEW_REQUIRED':i.table&&!i.enabled?'CANCELLED':'PENDING',locked:!!(r&&(r.messageId||r.pollId||['SENT','SENDING','PARTIAL','REVIEW_REQUIRED'].includes(r.state))||!r&&i.deliveryEvidence),sourceError:i.sourceError||null,resultTarget:i.channel==='ACTIVITY'&&i.resultTarget?i.resultTarget:null,resultJob:i.channel==='ACTIVITY'&&r?r.resultJob:null};
+        return {key:i.key,when:i.when,channel:i.channel,format:i.format,title:i.title,enabled:i.enabled,state:r?r.state:i.deliveryEvidence||i.sourceError?'REVIEW_REQUIRED':i.table&&!i.enabled?'CANCELLED':'PENDING',locked:!!(r&&(r.messageId||r.pollId||['SENT','SENDING','PARTIAL','REVIEW_REQUIRED','REJECTED','EXPIRED'].includes(r.state))||!r&&i.deliveryEvidence),sourceError:i.sourceError||null,resultTarget:i.channel==='ACTIVITY'&&i.resultTarget?i.resultTarget:null,resultJob:i.channel==='ACTIVITY'&&r?r.resultJob:null};
       })};
     }
     throw Error('UNKNOWN_VIEW');
@@ -171,6 +171,17 @@ function DiscordScheduleProjection_(r,item,formatTime){
   if(result!==null)fields.push({col:10,value:result});
   return fields.map(({col,value})=>({updateCells:{range:{sheetId:item.sheetId,startRowIndex:item.row-1,endRowIndex:item.row,startColumnIndex:col,endColumnIndex:col+1},rows:[{values:[{userEnteredValue:{stringValue:String(value)}}]}],fields:'userEnteredValue'}}));
 }
+/** Check the exact original document identity and every projected value after the atomic batch. */
+function DiscordScheduleProjectionVerify_(item,requests,block,linkOf){
+  if(!block||(block.startRow||0)!==item.row-1||(block.startColumn||0)!==5)throw Error('SBR_PROJECTION_VERIFY_REQUIRED');
+  const cells=block.rowData?.[0]?.values||[];
+  if(linkOf(cells[0],'doc')!==item.docId)throw Error('SBR_PROJECTION_IDENTITY_CHANGED');
+  for(const request of requests){
+    const u=request.updateCells,col=u.range.startColumnIndex,expected=u.rows[0].values[0].userEnteredValue.stringValue;
+    const actual=cells[col-5]?.userEnteredValue?.stringValue??cells[col-5]?.formattedValue??'';
+    if(actual!==expected)throw Error('SBR_PROJECTION_VERIFY_REQUIRED');
+  }
+}
 function discordHistoryStore_(p){
   const id=p.getProperty('DISCORD_HISTORY_SHEET_ID'),legacy=k=>p.getProperty(k);
   if(!id)return {read:key=>JSON.parse(legacy(discordDeliveryReceiptKey_(key))||'null'),write:(key,r)=>p.setProperty(discordDeliveryReceiptKey_(key),JSON.stringify(r)),snapshot:()=>p.getProperties()};
@@ -188,12 +199,12 @@ function discordHistoryStore_(p){
           'Activity Results':snap?[pair[0],snap.observedAt,snap.participants,snap.reactionParticipants,snap.pollParticipants,snap.overlap,JSON.stringify(snap)]:[],
           'System Logs':reason?[pair[0],r.updatedAt||0,r.resultJob?.state==='REVIEW'?'RESULT_REVIEW':r.state,String(reason).slice(0,100)]:[]
         };
-        const requests=[];
+        const requests=[];let projected=null;
         if(p.getProperty('DISCORD_SOURCE_LAYOUT')==='SBR_TABLE_V1'&&r.key.startsWith(id+'|')&&Number.isFinite(r.when)){
-          let project=null;
-          try{const item=discordCalendarReader_().read(id,r.when,{key:r.key}).items.find(i=>i.key===r.key);project=DiscordScheduleProjection_(r,item,t=>Utilities.formatDate(new Date(t),'Asia/Bangkok','yyyy-MM-dd HH:mm:ss'));}
+          let project=null,item=null;
+          try{item=discordCalendarReader_().read(id,r.when,{key:r.key}).items.find(i=>i.key===r.key);project=DiscordScheduleProjection_(r,item,t=>Utilities.formatDate(new Date(t),'Asia/Bangkok','yyyy-MM-dd HH:mm:ss'));}
           catch(e){}
-          if(project)requests.push(...project);
+          if(project){requests.push(...project);projected={item,requests:project};}
           else projections['System Logs']=[pair[0],r.updatedAt||0,r.state,'TABLE_ROW_REVIEW'+(reason?' / '+String(reason).slice(0,65):'')];
         }
         for(const [name,tab] of Object.entries(tabs)){
@@ -204,6 +215,12 @@ function discordHistoryStore_(p){
         Sheets.Spreadsheets.batchUpdate({requests},id);
         const checked=Sheets.Spreadsheets.Values.get(id,"'Discord History'!A"+row+":B"+row,{valueRenderOption:'UNFORMATTED_VALUE'}).values?.[0];
         if(JSON.stringify(checked)!==JSON.stringify(pair))throw Error('HISTORY_WRITE_VERIFY_REQUIRED');
+        if(projected){
+          const item=projected.item,range="'"+item.tab.replace(/'/g,"''")+"'!F"+item.row+":L"+item.row;
+          const checkedRow=Sheets.Spreadsheets.get(id,{ranges:[range],fields:'sheets(properties(sheetId),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,hyperlink,chipRuns,textFormatRuns,userEnteredFormat(textFormat(link)))))'});
+          if(checkedRow.sheets?.length!==1||checkedRow.sheets[0].properties.sheetId!==item.sheetId)throw Error('SBR_PROJECTION_VERIFY_REQUIRED');
+          DiscordScheduleProjectionVerify_(item,projected.requests,checkedRow.sheets[0].data?.[0],discordCalendarReader_().cellLink);
+        }
       }
     });
     return ledger;

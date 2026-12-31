@@ -75,6 +75,7 @@ function DiscordDelivery_(core,d){
             if(attempts[k]>3)return persist('REVIEW_REQUIRED',{reason:'REACTION_RETRY_LIMIT'});
             // PUT @me is idempotent. Preserve the known main-message receipt before each request.
             persist('PARTIAL',{phase:'reactions',attempts,reactionsDone:done.slice(),nextAt:0});
+            if(!d.enabled(key,config))return persist('PARTIAL',{reason:'REACTIONS_PAUSED',attempts:{...attempts,[k]:attempts[k]-1}});
             let response;
             try{response=d.react(config,channelId,receipt.messageId,emoji);}
             catch(e){response={status:503};}
@@ -104,6 +105,8 @@ function DiscordDelivery_(core,d){
         const nonce=d.hash(key+'|'+phase).slice(0,25);
         const body={...(phase==='message'?prepared.message:prepared.poll),nonce,enforce_nonce:true};
         persist('SENDING',{phase,attempts,nextAt:0});
+        // Re-read the authoritative checkbox after durable pre-send storage, before any request.
+        if(!d.enabled(key,config))return persist(receipt.messageId?'PARTIAL':'RETRY_LATER',{reason:'DISABLED_BEFORE_SEND',attempts:{...attempts,[phase]:attempts[phase]-1},nextAt:0});
         let result;
         try{result=d.send(config,channelId,body,phase==='message'?prepared.image:null);}
         catch(e){return persist('REVIEW_REQUIRED',{reason:'TRANSPORT_UNCERTAIN'});}
