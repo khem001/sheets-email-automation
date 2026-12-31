@@ -102,10 +102,13 @@ function discordSchedulerReplanV9_(reuse,expectedTimer,seenDirty){
     const p=PropertiesService.getScriptProperties(),timer=discordSchedulerTimer_();
     if(p.getProperty('DISCORD_ENABLED')!=='true')return timer.reconcile(null);
     if(reuse&&p.getProperty('DISCORD_SCHEDULER_TIMER_V9')!==expectedTimer)return {superseded:true};
-    const now=Date.now(),s=reuse||discordSchedulerSnapshot_(p,now);
-    discordWebhookEnsureLocked_(p,now);discordWebhookObserveLocked_(p,s,now,reuse?seenDirty:undefined);
+    const now=Date.now();
+    // Register the watch before reading its baseline, closing the startup gap.
+    if(discordWebhookEnsureLocked_(p,now))reuse=null;
+    const s=reuse||discordSchedulerSnapshot_(p,now);
+    discordWebhookObserveLocked_(p,s,now,reuse?seenDirty:undefined);
     const plan=DiscordSchedulePlan_(s.data.items,s.receipts,now,true,Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0),s.prepared,s.resultJobs);
-    return timer.reconcile(discordWebhookNextAt_(p,now,plan.actions.length?now:plan.at));
+    return discordWebhookPlanTimer_(p,timer,now,plan.actions.length?now:plan.at);
   });
 }
 /** Diagnostics expose only known internal codes, never arbitrary API text, URLs or credentials. */
@@ -132,6 +135,7 @@ function discordSchedulerWakeV9_(e){
   let stage='SNAPSHOT';
   try{
     if(p.getProperty('DISCORD_SHEET_ID')!==claimed)return;
+    if(discordWebhookConfigured_(p)&&discordWebhookFastWake_(p,claimed,expectedTimer))return;
     const seenDirty=p.getProperty('DISCORD_WEBHOOK_DIRTY');
     const now=Date.now(),s=discordSchedulerSnapshot_(p,now);
     const plan=DiscordSchedulePlan_(s.data.items,s.receipts,now,true,Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0),s.prepared,s.resultJobs);
@@ -198,10 +202,37 @@ function discordWebhookNextAt_(p,now,normal){
   const times=[normal,dirty?.at,renewal].filter(Number.isFinite);
   return times.length?Math.min(...times):normal;
 }
+function discordWebhookPlanTimer_(p,timer,now,normal){
+  const r=timer.reconcile(discordWebhookNextAt_(p,now,normal));
+  if(discordWebhookConfigured_(p)&&Number.isFinite(normal))p.setProperty('DISCORD_WEBHOOK_NORMAL_AT',String(normal));
+  return r;
+}
+/** A dirty-only wake may skip the history ledger entirely if the canonical schedule is unchanged.
+ * Do not skip when a normal post/result/renewal is near due, the source changed, or the baseline is missing. */
+function DiscordWebhookFastEligible_(p,now){
+  if(!discordWebhookConfigured_(p))return false;
+  const dirty=DiscordWebhookJson_(p.getProperty('DISCORD_WEBHOOK_DIRTY')),normal=Number(p.getProperty('DISCORD_WEBHOOK_NORMAL_AT')),renew=p.getProperty('DISCORD_WEBHOOK_RENEW_AT');
+  return !!dirty&&Number.isFinite(dirty.at)&&Number.isFinite(normal)&&normal>now+60000&&!!p.getProperty('DISCORD_WEBHOOK_FINGERPRINT')&&(renew==='STOP'||renew!==null&&Number(renew)>now+60000);
+}
+function discordWebhookFastWake_(p,sheet,expectedTimer){
+  return discordSchedulerLock_(()=>{
+    if(p.getProperty('DISCORD_ENABLED')!=='true'||p.getProperty('DISCORD_SHEET_ID')!==sheet||p.getProperty('DISCORD_SCHEDULER_TIMER_V9')!==expectedTimer)return true;
+    const now=Date.now();
+    if(!DiscordWebhookFastEligible_(p,now))return false;
+    const dirty=DiscordWebhookJson_(p.getProperty('DISCORD_WEBHOOK_DIRTY')),normal=Number(p.getProperty('DISCORD_WEBHOOK_NORMAL_AT')),timer=discordSchedulerTimer_();
+    if(dirty.at>now){discordWebhookPlanTimer_(p,timer,now,normal);return true;}
+    const data=discordCalendarReader_().read(sheet,now),fingerprint=DiscordWebhookFingerprint_(data,discordDeliveryHash_);
+    if(fingerprint!==p.getProperty('DISCORD_WEBHOOK_FINGERPRINT'))return false;
+    p.setProperties({DISCORD_WEBHOOK_LAST_SYNC:String(now),DISCORD_WEBHOOK_LAST_CHANGED:'false'});
+    p.deleteProperty('DISCORD_WEBHOOK_DIRTY');
+    discordWebhookPlanTimer_(p,timer,now,normal);
+    return true;
+  });
+}
 function discordWebhookEnsureLocked_(p,now){
-  if(!discordWebhookConfigured_(p))return;
+  if(!discordWebhookConfigured_(p))return false;
   const watch=DiscordWebhookJson_(p.getProperty('DISCORD_WEBHOOK_WATCH')),retry=p.getProperty('DISCORD_WEBHOOK_RENEW_AT');
-  if(retry==='STOP'||retry!==null&&Number(retry)>now||retry===null&&watch?.current?.expires-3600000>now)return;
+  if(retry==='STOP'||retry!==null&&Number(retry)>now||retry===null&&watch?.current?.expires-3600000>now)return false;
   try{
     const key=p.getProperty('DISCORD_WEBHOOK_KEY'),sheet=p.getProperty('DISCORD_WEBHOOK_SHEET_ID'),base=p.getProperty('DISCORD_RELAY_URL');
     if(!/^[a-f0-9]{64}$/.test(key||'')||!/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(base||''))throw Error('CONFIG');
@@ -215,6 +246,7 @@ function discordWebhookEnsureLocked_(p,now){
     const failures=Math.min(3,Number(p.getProperty('DISCORD_WEBHOOK_RENEW_FAILURES')||0)+1),code=/^WATCH_HTTP_\d{3}$/.test(String(e?.message))?e.message:'WATCH_SETUP_FAILED';
     p.setProperties({DISCORD_WEBHOOK_ERROR:code,DISCORD_WEBHOOK_RENEW_FAILURES:String(failures),DISCORD_WEBHOOK_RENEW_AT:failures>=3?'STOP':String(now+900000)});
   }
+  return true;
 }
 function discordWebhookObserveLocked_(p,s,now,seen){
   if(!discordWebhookConfigured_(p))return;

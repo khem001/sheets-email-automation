@@ -58,6 +58,8 @@ function build(){
  for(const scope of ['https://www.googleapis.com/auth/script.external_request','https://www.googleapis.com/auth/documents'])if(!manifest.oauthScopes.includes(scope))manifest.oauthScopes.push(scope);
  const services=manifest.dependencies.enabledAdvancedServices;
  if(!services.some(x=>x.serviceId==='sheets'))services.push({userSymbol:'Sheets',serviceId:'sheets',version:'v4'});
+ // Default Apps Script Cloud project enables Drive API through the advanced service; existing Drive scope stays unchanged.
+ if(!services.some(x=>x.serviceId==='drive'))services.push({userSymbol:'Drive',serviceId:'drive',version:'v3'});
  fs.writeFileSync(path.join(out,'appsscript.json'),JSON.stringify(manifest,null,2)+'\n');
  let html=composeCommunityShell_(fs.readFileSync(path.join(src,'Manager.html'),'utf8'));
  const marker="show('dashboard');";

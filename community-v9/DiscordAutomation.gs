@@ -85,7 +85,7 @@ function discordAutomationInstallEdit_(id){
 function discordAutomationClearTimers_(){
   discordSchedulerTimer_().reconcile(null);
   for(const t of discordAutomationOwnEdits_())ScriptApp.deleteTrigger(t);
-  const p=PropertiesService.getScriptProperties();p.deleteProperty('DISCORD_SCHEDULER_EDIT_UID_V9');p.deleteProperty('DISCORD_WEBHOOK_DIRTY');
+  const p=PropertiesService.getScriptProperties();p.deleteProperty('DISCORD_SCHEDULER_EDIT_UID_V9');p.deleteProperty('DISCORD_WEBHOOK_DIRTY');p.deleteProperty('DISCORD_WEBHOOK_NORMAL_AT');
 }
 function communityDiscordSetEnabled(enabled,confirmed){
   const p=PropertiesService.getScriptProperties();
@@ -96,7 +96,7 @@ function communityDiscordSetEnabled(enabled,confirmed){
     snapshot:now=>discordSchedulerSnapshot_(p,now),
     plan:(s,now)=>DiscordSchedulePlan_(s.data.items,s.receipts,now,true,Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0),s.prepared,s.resultJobs),
     installEdit:discordAutomationInstallEdit_,
-    installClock:at=>discordSchedulerTimer_().reconcile(discordWebhookNextAt_(p,Date.now(),at)),
+    installClock:at=>discordWebhookPlanTimer_(p,discordSchedulerTimer_(),Date.now(),at),
     clearTimers:discordAutomationClearTimers_,
     setEnabled:v=>{p.setProperty('DISCORD_ENABLED',String(v));if(v)p.deleteProperty('DISCORD_SCHEDULER_ERROR');}
   }).change(enabled,confirmed);
