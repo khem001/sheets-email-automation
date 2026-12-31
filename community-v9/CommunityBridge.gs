@@ -158,7 +158,7 @@ function discordHistoryTabs_(book,create){
   }
   return tabs;
 }
-/** Keep H:L as a projection, not an editable substitute for the durable receipt. */
+/** Project only verified status columns, never the Boolean control or source. */
 function DiscordScheduleProjection_(r,item,formatTime){
   if(!item||item.key!==r.key||item.when!==r.when||item.format!==r.format||r.channelRole&&item.channel!==r.channelRole)return null;
   const link=r.messageId&&r.guildId&&r.channelId?'https://discord.com/channels/'+r.guildId+'/'+r.channelId+'/'+r.messageId:'';
@@ -173,9 +173,11 @@ function DiscordScheduleProjection_(r,item,formatTime){
   const snap=r.resultJob?.state==='READY'?r.resultJob.snapshot:null;
   const result=snap?['ผู้ร่วมกิจกรรม '+snap.participants+' คน','Reaction '+snap.reactionParticipants+' · Poll '+snap.pollParticipants+' · ซ้ำ '+snap.overlap,...(snap.answers||[]).map(a=>a.emoji+' '+a.text+': '+a.count),...(snap.reactions||[]).map(a=>a.emoji+' Reaction: '+a.count)].join('\n'):null;
   const reason=r.resultJob?.state==='REVIEW'?r.resultJob.reason:r.reason;
-  const fields=[{col:7,value:r.state},{col:11,value:reason||''}];
-  if(link){fields.push({col:9,value:link});if(r.sentAt)fields.push({col:8,value:formatTime(r.sentAt)});}
-  if(result!==null)fields.push({col:10,value:result});
+  const start=item.statusCol;
+  if(!((start===8&&item.checkboxCol===7)||(start===7&&item.checkboxCol===12)))return null;
+  const fields=[{col:start,value:r.state},{col:start+4,value:reason||''}];
+  if(link){fields.push({col:start+2,value:link});if(r.sentAt)fields.push({col:start+1,value:formatTime(r.sentAt)});}
+  if(result!==null)fields.push({col:start+3,value:result});
   return fields.map(({col,value})=>({updateCells:{range:{sheetId:item.sheetId,startRowIndex:item.row-1,endRowIndex:item.row,startColumnIndex:col,endColumnIndex:col+1},rows:[{values:[{userEnteredValue:{stringValue:String(value)}}]}],fields:'userEnteredValue'}}));
 }
 /** Check the exact original document identity and every projected value after the atomic batch. */
@@ -224,7 +226,7 @@ function discordHistoryStore_(p){
         const checked=Sheets.Spreadsheets.Values.get(id,"'Discord History'!A"+row+":B"+row,{valueRenderOption:'UNFORMATTED_VALUE'}).values?.[0];
         if(JSON.stringify(checked)!==JSON.stringify(pair))throw Error('HISTORY_WRITE_VERIFY_REQUIRED');
         if(projected){
-          const item=projected.item,range="'"+item.tab.replace(/'/g,"''")+"'!"+(item.recurring?'C'+item.row+':I'+item.row:'F'+item.row+':L'+item.row);
+          const item=projected.item,range="'"+item.tab.replace(/'/g,"''")+"'!"+(item.recurring?'C'+item.row+':I'+item.row:'F'+item.row+':M'+item.row);
           const checkedRow=Sheets.Spreadsheets.get(id,{ranges:[range],fields:'sheets(properties(sheetId),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,hyperlink,chipRuns,textFormatRuns,userEnteredFormat(textFormat(link)))))'});
           if(checkedRow.sheets?.length!==1||checkedRow.sheets[0].properties.sheetId!==item.sheetId)throw Error('SBR_PROJECTION_VERIFY_REQUIRED');
           DiscordScheduleProjectionVerify_(item,projected.requests,checkedRow.sheets[0].data?.[0],discordCalendarReader_().cellLink);

@@ -32,10 +32,10 @@ test('duplicate timers repaired without changing current id',()=>{const f=fixtur
 test('missing old timer recreated',()=>{const f=fixture();f.t.reconcile(now+30000);f.triggers=f.triggers.filter(t=>t.id!=='dc1');f.t.reconcile(now+30000);assert.equal(f.created,2);});
 const relevant=vm.runInContext('DiscordCalendarEditRelevant_',ctx),event={workbookId:'w',tab:'Jan',firstColumn:1,lastColumn:7};
 test('calendar edit triggers replan',()=>assert.equal(relevant(event,'w','Jan'),true));
-test('unrelated columns ignored',()=>assert.equal(relevant({...event,firstColumn:8,lastColumn:12},'w','Jan'),false));
+test('unrelated columns ignored',()=>assert.equal(relevant({...event,firstColumn:9,lastColumn:12},'w','Jan'),false));
 test('other workbook ignored',()=>assert.equal(relevant(event,'other','Jan'),false));
 test('other month ignored',()=>assert.equal(relevant(event,'w','Feb'),false));
-test('checkbox edit and mixed ranges replan, receipt columns ignored',()=>{assert.equal(relevant({...event,firstColumn:13,lastColumn:13},'w','Jan'),true);assert.equal(relevant({...event,firstColumn:8,lastColumn:13},'w','Jan'),true);});
+test('checkbox edit and mixed ranges replan, receipt columns ignored',()=>{assert.equal(relevant({...event,firstColumn:8,lastColumn:8},'w','Jan'),true);assert.equal(relevant({...event,firstColumn:13,lastColumn:13},'w','Jan'),true);assert.equal(relevant({...event,firstColumn:8,lastColumn:13},'w','Jan'),true);});
 test('invalid source and untrusted existing delivery evidence never schedule',()=>{assert.equal(p([{...i,sourceError:'MISSING_IMAGE_LINK'}]).at,monthEnd);assert.equal(p([{...i,deliveryEvidence:true}]).at,monthEnd);});
 
 const pending=vm.runInContext('DiscordPendingResultJobs_',ctx);

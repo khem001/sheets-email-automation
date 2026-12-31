@@ -145,7 +145,7 @@ function discordSchedulerWakeV9_(e){
 /** Sheet-edit filter. Do not rescan on edits unrelated to the calendar source columns. */
 function DiscordCalendarEditRelevant_(event,workbookId,monthName){
   return !!event&&event.workbookId===workbookId&&Number.isInteger(event.firstColumn)&&Number.isInteger(event.lastColumn)&&
-    (event.tab==='Welcome'?event.firstColumn<=5&&event.lastColumn>=1:event.tab===monthName&&((event.firstColumn<=7&&event.lastColumn>=1)||(event.firstColumn<=13&&event.lastColumn>=13)));
+    (event.tab==='Welcome'?event.firstColumn<=5&&event.lastColumn>=1:event.tab===monthName&&((event.firstColumn<=8&&event.lastColumn>=1)||(event.firstColumn<=13&&event.lastColumn>=13)));
 }
 function discordSchedulerEditV9_(e){
   if(!e||!e.source||!e.range)return;

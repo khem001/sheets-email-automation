@@ -70,20 +70,25 @@ function DiscordCalendarReader_(core, deps) {
     const blocks=deps.cells(workbook,tab),errors=[],items=[],ids=new Map(),month=core.monthAt(now);
     const val=c=>c?.formattedValue??c?.effectiveValue?.stringValue??String(c?.effectiveValue?.numberValue??'');
     const entered=c=>c?.userEnteredValue||{}, checkbox=c=>entered(c).boolValue;
-    let header=false;
+    let header=false,checkboxCol=null;
     for(const block of blocks){
       if((block.startColumn||0)!==0)throw Error('UNEXPECTED_GRID_RANGE');
       (block.rowData||[]).forEach((r,index)=>{
         const row=(block.startRow||0)+index+1,v=r.values||[];
         if(row===1){
-          if(DiscordScheduleHeaders_().some((h,i)=>String(val(v[i])).trim()!==h))throw Error('SBR_TABLE_HEADER_REQUIRED');
+          const headers=DiscordScheduleHeaders_(),legacy=[...headers.slice(0,7),...headers.slice(8),headers[7]];
+          const matches=hs=>hs.every((h,i)=>String(val(v[i])).trim()===h);
+          checkboxCol=matches(headers)?7:matches(legacy)?12:null;
+          if(checkboxCol===null)throw Error('SBR_TABLE_HEADER_REQUIRED');
           header=true;return;
         }
-        if(!v.slice(0,7).some(has)&&!v.slice(7,12).some(has))return;
-        const table=(selected.tables||[]).find(t=>{const g=t.range||{};return row-1>(g.startRowIndex||0)&&row-1<g.endRowIndex&&12>=(g.startColumnIndex||0)&&12<g.endColumnIndex;});
-        const typedColumn=table?.columnProperties?.find(c=>(c.columnIndex||0)===12-(table.range.startColumnIndex||0));
+        if(checkboxCol===null)throw Error('SBR_TABLE_HEADER_REQUIRED');
+        const statusCol=checkboxCol===7?8:7;
+        if(!v.slice(0,7).some(has)&&!v.slice(statusCol,statusCol+5).some(has))return;
+        const table=(selected.tables||[]).find(t=>{const g=t.range||{};return row-1>(g.startRowIndex||0)&&row-1<g.endRowIndex&&checkboxCol>=(g.startColumnIndex||0)&&checkboxCol<g.endColumnIndex;});
+        const typedColumn=table?.columnProperties?.find(c=>(c.columnIndex||0)===checkboxCol-(table.range.startColumnIndex||0));
         const checkboxKind=table?(typedColumn?.columnType==='BOOLEAN'?'TABLE_BOOLEAN':'TABLE_INVALID'):'CELL';
-        const enabled=checkbox(v[12])===true, validCheckbox=typeof checkbox(v[12])==='boolean'&&(checkboxKind==='TABLE_BOOLEAN'||checkboxKind==='CELL'&&v[12]?.dataValidation?.condition?.type==='BOOLEAN'&&!(v[12].dataValidation.condition.values||[]).length);
+        const enabled=checkbox(v[checkboxCol])===true, validCheckbox=typeof checkbox(v[checkboxCol])==='boolean'&&(checkboxKind==='TABLE_BOOLEAN'||checkboxKind==='CELL'&&v[checkboxCol]?.dataValidation?.condition?.type==='BOOLEAN'&&!(v[checkboxCol].dataValidation.condition.values||[]).length);
         let when=null,docId=null;
         try{
           docId=cellLink(v[5],'doc');ids.set(docId,(ids.get(docId)||0)+1);
@@ -93,10 +98,10 @@ function DiscordCalendarReader_(core, deps) {
           let imageId=null,sourceError=null;
           if(format!==3){try{imageId=cellLink(v[6],'image');}catch(e){sourceError=e.message;}}
           if(!validCheckbox)sourceError='CHECKBOX_REQUIRED';
-          const status=String(val(v[7])).trim();
-          const deliveryEvidence=!!(status&&!['PENDING','รอส่ง','ยังไม่ส่ง','CANCELLED','ปิดใช้งาน'].includes(status))||[v[8],v[9],v[10]].some(has);
-          const item={key:workbook+'|'+docId,row,sheetId:selected.sheetId,tab,when,channel,format,title,docId,imageId,enabled:validCheckbox&&enabled,sourceError,deliveryEvidence,existingMessage:String(val(v[9])).trim(),checkboxKind,table:true};
-          if(channel==='ACTIVITY')item.resultTarget={status:'READY',kind:'SBR_TABLE',joiner:'K'+row,joinerOccupied:has(v[10])};
+          const status=String(val(v[statusCol])).trim();
+          const deliveryEvidence=!!(status&&!['PENDING','รอส่ง','ยังไม่ส่ง','CANCELLED','ปิดใช้งาน'].includes(status))||v.slice(statusCol+1,statusCol+4).some(has);
+          const item={key:workbook+'|'+docId,row,sheetId:selected.sheetId,tab,when,channel,format,title,docId,imageId,enabled:validCheckbox&&enabled,sourceError,deliveryEvidence,existingMessage:String(val(v[statusCol+2])).trim(),checkboxKind,checkboxCol,statusCol,table:true};
+          if(channel==='ACTIVITY')item.resultTarget={status:'READY',kind:'SBR_TABLE',joiner:(statusCol===8?'L':'K')+row,joinerOccupied:has(v[statusCol+3])};
           items.push(item);
           if(sourceError)errors.push({row,code:sourceError,blocking:false});
         }catch(e){errors.push({row,code:String(e.message||'INVALID_ROW').slice(0,120),blocking:enabled&&(when===null||when+300000>=now)});}
@@ -176,7 +181,7 @@ function DiscordCalendarReader_(core, deps) {
 /** Native monthly SBR Discord table. Dates are Bangkok civil dates, not Doc-title guesses. */
 function DiscordWelcomeHeaders_(){return ['หัวข้อ','เวลา','Link File Copy','Link File Pic','เปิดใช้งาน','สถานะการส่งล่าสุด','วันและเวลาที่ส่งล่าสุด','ลิงก์ข้อความล่าสุด','ข้อผิดพลาด'];}
 function DiscordWelcomeDay_(core,ms){const d=core.monthAt(ms);return d.year+'-'+String(d.month).padStart(2,'0')+'-'+String(d.day).padStart(2,'0');}
-function DiscordScheduleHeaders_(){return ['วันที่','เวลากำหนดส่ง','ห้อง','หัวข้อ','รูปแบบ','Link File Copy','Link File Pic','สถานะ','เวลาส่งจริง','ลิงก์โพสต์ Discord','ผลโพล','ข้อผิดพลาด','เปิดใช้งาน'];}
+function DiscordScheduleHeaders_(){return ['วันที่','เวลากำหนดส่ง','ห้อง','หัวข้อ','รูปแบบ','Link File Copy','Link File Pic','เปิดใช้งาน','สถานะ','เวลาส่งจริง','ลิงก์โพสต์ Discord','ผลโพล','ข้อผิดพลาด'];}
 function DiscordScheduleMonth_(core,names,ms){
   const d=core.monthAt(ms),name=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.month-1]+' '+d.year;
   const found=names.filter(x=>x===name);if(found.length!==1)throw Error('SBR_MONTH_TAB_REQUIRED: '+name);return name;
@@ -258,10 +263,10 @@ function discordSetPostEnabled(key,enabled){
     if(item.checkboxKind==='TABLE_INVALID')throw Error('SBR_CHECKBOX_COLUMN_TYPE_REQUIRED');
     const cell={userEnteredValue:{boolValue:enabled}};
     if(item.checkboxKind!=='TABLE_BOOLEAN')cell.dataValidation={condition:{type:'BOOLEAN'},strict:true,showCustomUi:true};
-    const request={updateCells:{range:{sheetId:item.sheetId,startRowIndex:item.row-1,endRowIndex:item.row,startColumnIndex:item.recurring?4:12,endColumnIndex:item.recurring?5:13},rows:[{values:[cell]}],fields:item.checkboxKind==='TABLE_BOOLEAN'?'userEnteredValue':'userEnteredValue,dataValidation'}};
+    const request={updateCells:{range:{sheetId:item.sheetId,startRowIndex:item.row-1,endRowIndex:item.row,startColumnIndex:item.recurring?4:item.checkboxCol,endColumnIndex:item.recurring?5:item.checkboxCol+1},rows:[{values:[cell]}],fields:item.checkboxKind==='TABLE_BOOLEAN'?'userEnteredValue':'userEnteredValue,dataValidation'}};
     Sheets.Spreadsheets.batchUpdate({requests:[request]},id);
     const confirmed=discordCalendarReader_().read(id,item.when,{key}).items.find(i=>i.key===key);
-    if(!confirmed||confirmed.row!==item.row||confirmed.enabled!==enabled||confirmed.deliveryEvidence&&!receipt)throw Error('CHECKBOX_WRITE_REVIEW_REQUIRED');
+    if(!confirmed||confirmed.row!==item.row||confirmed.checkboxCol!==item.checkboxCol||confirmed.enabled!==enabled||confirmed.deliveryEvidence&&!receipt)throw Error('CHECKBOX_WRITE_REVIEW_REQUIRED');
     return receipt?.state||(confirmed.sourceError?'REVIEW_REQUIRED':enabled?'PENDING':'CANCELLED');
   });
   if(PropertiesService.getScriptProperties().getProperty('DISCORD_ENABLED')==='true'){
