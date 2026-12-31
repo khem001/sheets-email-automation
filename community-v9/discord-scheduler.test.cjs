@@ -30,12 +30,13 @@ test('disable preserves existing Email triggers',()=>{const f=fixture();f.t.reco
 test('failed save preserves previous timer',()=>{const f=fixture();f.t.reconcile(now+30000);f.fail=true;assert.throws(()=>f.t.reconcile(now+60000));assert.equal(f.record.id,'dc1');assert.ok(f.triggers.some(t=>t.id==='dc1'));assert.ok(!f.triggers.some(t=>t.id==='dc2'));});
 test('duplicate timers repaired without changing current id',()=>{const f=fixture();f.t.reconcile(now+30000);f.triggers.push({id:'duplicate',handler:'discordSchedulerWakeV9_',type:'CLOCK'});f.t.reconcile(now+30000);assert.deepEqual(f.removed,['duplicate']);assert.equal(f.created,1);});
 test('missing old timer recreated',()=>{const f=fixture();f.t.reconcile(now+30000);f.triggers=f.triggers.filter(t=>t.id!=='dc1');f.t.reconcile(now+30000);assert.equal(f.created,2);});
-const relevant=vm.runInContext('DiscordCalendarEditRelevant_',ctx),event={workbookId:'w',tab:'Jan',firstColumn:24,lastColumn:26};
+const relevant=vm.runInContext('DiscordCalendarEditRelevant_',ctx),event={workbookId:'w',tab:'Jan',firstColumn:1,lastColumn:7};
 test('calendar edit triggers replan',()=>assert.equal(relevant(event,'w','Jan'),true));
-test('unrelated columns ignored',()=>assert.equal(relevant({...event,firstColumn:1,lastColumn:23},'w','Jan'),false));
+test('unrelated columns ignored',()=>assert.equal(relevant({...event,firstColumn:8,lastColumn:12},'w','Jan'),false));
 test('other workbook ignored',()=>assert.equal(relevant(event,'other','Jan'),false));
 test('other month ignored',()=>assert.equal(relevant(event,'w','Feb'),false));
-test('range overlapping X to Z accepted',()=>assert.equal(relevant({...event,firstColumn:1,lastColumn:24},'w','Jan'),true));
+test('checkbox edit and mixed ranges replan, receipt columns ignored',()=>{assert.equal(relevant({...event,firstColumn:13,lastColumn:13},'w','Jan'),true);assert.equal(relevant({...event,firstColumn:8,lastColumn:13},'w','Jan'),true);});
+test('invalid source and untrusted existing delivery evidence never schedule',()=>{assert.equal(p([{...i,sourceError:'MISSING_IMAGE_LINK'}]).at,monthEnd);assert.equal(p([{...i,deliveryEvidence:true}]).at,monthEnd);});
 
 const pending=vm.runInContext('DiscordPendingResultJobs_',ctx);
 test('result job uses same earliest wake without idle polling',()=>{const r=plan([],{},now,true,0,{},[{key:'result',at:now+60000}]);assert.equal(r.at,now+60000);assert.equal(r.actions.length,0);});

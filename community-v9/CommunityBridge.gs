@@ -28,7 +28,7 @@ function CommunityDiscordReadModel_(d){
     let data;try{data=d.calendar(force===true);}catch(e){return {...empty,unavailable:true};}
     const counts={sent:0,pending:0,ready:0,error:0,cancelled:0,review:0},byRoom=Object.fromEntries(roles.map(role=>[role,{role,total:0,sent:0}]));let next=null;
     for(const item of data.items){
-      const r=receipt(p[d.receiptKey(item.key)]),state=r?.state||'PENDING';let k;
+      const r=receipt(p[d.receiptKey(item.key)]),state=r?.state||(item.deliveryEvidence||item.sourceError?'REVIEW_REQUIRED':'PENDING');let k;
       if(state==='SENT')k='sent';else if(['SENDING','PARTIAL','REVIEW_REQUIRED'].includes(state))k='review';
       else if(['REJECTED','EXPIRED'].includes(state))k='error';
       else if(state==='RETRY_LATER')k='pending';
@@ -54,7 +54,7 @@ function CommunityDiscordReadModel_(d){
       const data=d.calendar(force===true);
       return {connected:true,tab:data.tab,errors:data.errors,items:data.items.map(i=>{
         const r=receipt(p[d.receiptKey(i.key)]);
-        return {key:i.key,when:i.when,channel:i.channel,format:i.format,title:i.title,enabled:i.enabled,state:r?r.state:'PENDING',locked:!!(r&&(r.messageId||r.pollId||['SENT','SENDING','PARTIAL','REVIEW_REQUIRED'].includes(r.state))),resultTarget:i.channel==='ACTIVITY'&&i.resultTarget?i.resultTarget:null,resultJob:i.channel==='ACTIVITY'&&r?r.resultJob:null};
+        return {key:i.key,when:i.when,channel:i.channel,format:i.format,title:i.title,enabled:i.enabled,state:r?r.state:i.deliveryEvidence||i.sourceError?'REVIEW_REQUIRED':i.table&&!i.enabled?'CANCELLED':'PENDING',locked:!!(r&&(r.messageId||r.pollId||['SENT','SENDING','PARTIAL','REVIEW_REQUIRED'].includes(r.state))||!r&&i.deliveryEvidence),sourceError:i.sourceError||null,resultTarget:i.channel==='ACTIVITY'&&i.resultTarget?i.resultTarget:null,resultJob:i.channel==='ACTIVITY'&&r?r.resultJob:null};
       })};
     }
     throw Error('UNKNOWN_VIEW');
@@ -158,6 +158,19 @@ function discordHistoryTabs_(book,create){
   }
   return tabs;
 }
+/** Keep H:L as a projection, not an editable substitute for the durable receipt. */
+function DiscordScheduleProjection_(r,item,formatTime){
+  if(!item||item.key!==r.key||item.when!==r.when||item.format!==r.format||r.channelRole&&item.channel!==r.channelRole)return null;
+  const link=r.messageId&&r.guildId&&r.channelId?'https://discord.com/channels/'+r.guildId+'/'+r.channelId+'/'+r.messageId:'';
+  if(item.existingMessage&&item.existingMessage!==link)return null;
+  const snap=r.resultJob?.state==='READY'?r.resultJob.snapshot:null;
+  const result=snap?['ผู้ร่วมกิจกรรม '+snap.participants+' คน','Reaction '+snap.reactionParticipants+' · Poll '+snap.pollParticipants+' · ซ้ำ '+snap.overlap,...(snap.answers||[]).map(a=>a.emoji+' '+a.text+': '+a.count),...(snap.reactions||[]).map(a=>a.emoji+' Reaction: '+a.count)].join('\n'):null;
+  const reason=r.resultJob?.state==='REVIEW'?r.resultJob.reason:r.reason;
+  const fields=[{col:7,value:r.state},{col:11,value:reason||''}];
+  if(link){fields.push({col:9,value:link});if(r.sentAt)fields.push({col:8,value:formatTime(r.sentAt)});}
+  if(result!==null)fields.push({col:10,value:result});
+  return fields.map(({col,value})=>({updateCells:{range:{sheetId:item.sheetId,startRowIndex:item.row-1,endRowIndex:item.row,startColumnIndex:col,endColumnIndex:col+1},rows:[{values:[{userEnteredValue:{stringValue:String(value)}}]}],fields:'userEnteredValue'}}));
+}
 function discordHistoryStore_(p){
   const id=p.getProperty('DISCORD_HISTORY_SHEET_ID'),legacy=k=>p.getProperty(k);
   if(!id)return {read:key=>JSON.parse(legacy(discordDeliveryReceiptKey_(key))||'null'),write:(key,r)=>p.setProperty(discordDeliveryReceiptKey_(key),JSON.stringify(r)),snapshot:()=>p.getProperties()};
@@ -176,6 +189,13 @@ function discordHistoryStore_(p){
           'System Logs':reason?[pair[0],r.updatedAt||0,r.resultJob?.state==='REVIEW'?'RESULT_REVIEW':r.state,String(reason).slice(0,100)]:[]
         };
         const requests=[];
+        if(p.getProperty('DISCORD_SOURCE_LAYOUT')==='SBR_TABLE_V1'&&r.key.startsWith(id+'|')&&Number.isFinite(r.when)){
+          let project=null;
+          try{const item=discordCalendarReader_().read(id,r.when,{key:r.key}).items.find(i=>i.key===r.key);project=DiscordScheduleProjection_(r,item,t=>Utilities.formatDate(new Date(t),'Asia/Bangkok','yyyy-MM-dd HH:mm:ss'));}
+          catch(e){}
+          if(project)requests.push(...project);
+          else projections['System Logs']=[pair[0],r.updatedAt||0,r.state,'TABLE_ROW_REVIEW'+(reason?' / '+String(reason).slice(0,65):'')];
+        }
         for(const [name,tab] of Object.entries(tabs)){
           if(tab.getMaxRows()<row)requests.push({appendDimension:{sheetId:tab.getSheetId(),dimension:'ROWS',length:Math.max(100,row-tab.getMaxRows())}});
           const width=discordHistoryHeaders_()[name].length,values=Array.from({length:width},(_,i)=>{const v=projections[name][i];return v===undefined?{}:{userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:String(v)}};});
@@ -190,25 +210,15 @@ function discordHistoryStore_(p){
   }
   return {read:key=>get().read(key),write:(key,r)=>get().write(key,r),snapshot:()=>get().snapshot(p.getProperties())};
 }
-function communityDiscordSetHistorySource(id){
-  discordCalendarOwner_();
-  if(typeof id!=='string'||!/^[A-Za-z0-9_-]{10,180}$/.test(id))throw Error('HISTORY_INVALID_ID');
-  return discordSchedulerLock_(()=>{
-    const p=PropertiesService.getScriptProperties();
-    if(p.getProperty('DISCORD_ENABLED')==='true')throw Error('หยุดโพสต์ก่อนเชื่อมไฟล์ประวัติ');
-    if(id===p.getProperty('DISCORD_SHEET_ID')||registeredTabs_(p.getProperties()).some(t=>t.id===id))throw Error('เลือกไฟล์ประวัติแยกจากปฏิทินและชีต Email');
-    const prior=p.getProperty('DISCORD_HISTORY_SHEET_ID');
-    if(prior&&prior!==id)throw Error('ไฟล์ประวัติมีหลักฐานเดิมแล้ว ต้องตรวจการย้ายก่อนเปลี่ยน');
-    const book=discordHistoryPrivateBook_(id);
-    if(prior){discordHistoryStore_(p).snapshot();return {id,title:book.getName()};}
-    // Check existing tabs before creating anything; never adopt unknown historical records.
-    for(const [name,header] of Object.entries(discordHistoryHeaders_())){
-      const t=book.getSheetByName(name);
-      if(t&&(t.getLastRow()>1||JSON.stringify(t.getRange(1,1,1,header.length).getValues()[0])!==JSON.stringify(header)))throw Error('HISTORY_SCHEMA_REVIEW');
-    }
-    discordHistoryTabs_(book,true);
-    SpreadsheetApp.flush();
-    p.setProperties({DISCORD_HISTORY_SHEET_ID:id,DISCORD_HISTORY_PROOF_V1:discordDeliveryHash_('[]')},false);
-    return {id,title:book.getName()};
-  });
+/** Connection shares the same workbook. Refuse unknown receipts, never reset a proof. */
+function discordHistoryConnectTable_(p,id,book){
+  const prior=p.getProperty('DISCORD_HISTORY_SHEET_ID');
+  if(prior&&prior!==id)throw Error('HISTORY_MIGRATION_REQUIRED');
+  if(prior){discordHistoryStore_(p).snapshot();return p.getProperty('DISCORD_HISTORY_PROOF_V1');}
+  for(const [name,header] of Object.entries(discordHistoryHeaders_())){
+    const t=book.getSheetByName(name);
+    if(t&&(t.getLastRow()>1||JSON.stringify(t.getRange(1,1,1,header.length).getValues()[0])!==JSON.stringify(header)))throw Error('HISTORY_SCHEMA_REVIEW');
+  }
+  discordHistoryTabs_(book,true);SpreadsheetApp.flush();
+  return discordDeliveryHash_('[]');
 }

@@ -112,4 +112,16 @@ test('duplicate occupied trailing result row requires review',()=>{
  const f=gridFixture(2027,1,0,[7,13,19,30,36]);f.set(41,12,'ผู้ร่วมเล่น');f.set(41,13,'คนที่เห็นห้องนี้');f.set(41,14,'%');f.set(42,12,{formattedValue:'1',userEnteredValue:{numberValue:1}});
  assert.throws(()=>target(f,2027,1,29),/RESULT_HEADER_AMBIGUOUS/);
 });
+const scheduleHeaders=vm.runInContext('DiscordScheduleHeaders_',context)(), txt=x=>({formattedValue:String(x)}), bool=x=>({userEnteredValue:{boolValue:x},dataValidation:{condition:{type:'BOOLEAN'}}});
+let scheduled=[];
+const sr=factory(core,{scheduleTable:true,tabs:()=>[{title:'Jan 2027',sheetId:9},{title:'Feb 2027',sheetId:10}],cells:()=>[{startRow:0,startColumn:0,rowData:[{values:scheduleHeaders.map(txt)},...scheduled.map(values=>({values}))]}]});
+const schedule=(id=doc,day='04/01/2027',checked=true,image=chip(imgUrl))=>[txt(day),txt('10:50'),txt('Activity'),txt('Title from sheet'),txt(2),chip(docUrl(id)),image,{},{},{},{},{},bool(checked)];
+test('SBR table uses separate schedule columns rather than Doc title and real chip IDs',()=>{scheduled=[schedule()];const r=sr.read(workbook,now);assert.equal(r.tab,'Jan 2027');assert.equal(r.items[0].title,'Title from sheet');assert.equal(r.items[0].when,Date.parse('2027-01-04T03:50:00Z'));assert.equal(r.items[0].key,workbook+'|'+doc);assert.equal(r.items[0].resultTarget.joiner,'K2');});
+test('native serial date and fractional time match Bangkok',()=>{const a=schedule();a[0]={effectiveValue:{numberValue:46391}};a[1]={effectiveValue:{numberValue:650/1440}};scheduled=[a];assert.equal(sr.read(workbook,now).items[0].when,Date.parse('2027-01-04T03:50:00Z'));});
+test('unchecked and absent or formula checkbox fail closed',()=>{scheduled=[schedule(doc,'04/01/2027',false)];assert.equal(sr.read(workbook,now).items[0].enabled,false);scheduled[0][12]={effectiveValue:{boolValue:true},userEnteredValue:{formulaValue:'=TRUE()'}};const r=sr.read(workbook,now);assert.equal(r.items[0].enabled,false);assert.equal(r.items[0].sourceError,'CHECKBOX_REQUIRED');});
+test('missing image remains visible but cannot dispatch',()=>{scheduled=[schedule(doc,'04/01/2027',true,{})];const r=sr.read(workbook,now);assert.equal(r.items.length,1);assert.equal(r.items[0].sourceError,'MISSING_IMAGE_LINK');assert.equal(r.errors[0].blocking,false);});
+test('duplicate Docs blocked even when target key is requested',()=>{scheduled=[schedule(),schedule(doc,'05/01/2027',false)];const r=sr.read(workbook,now,{key:workbook+'|'+doc});assert.equal(r.items.length,0);assert.equal(r.errors.filter(e=>e.code==='DUPLICATE_DOC').length,2);});
+test('existing message and status become delivery evidence',()=>{scheduled=[schedule()];scheduled[0][7]=txt('SENT');scheduled[0][9]=txt('https://discord.com/channels/1/2/3');assert.equal(sr.read(workbook,now).items[0].deliveryEvidence,true);});
+test('wrong month is never accepted',()=>{scheduled=[schedule(doc,'04/02/2027')];assert.equal(sr.read(workbook,now).errors[0].code,'INVALID_SCHEDULE_DATE');});
+test('multiple activities on same day have separate result cells',()=>{scheduled=[schedule(),schedule(doc2)];const r=sr.read(workbook,now);assert.equal(r.items[0].resultTarget.joiner,'K2');assert.equal(r.items[1].resultTarget.joiner,'K3');});
 console.log(n+'/'+n+' passed');

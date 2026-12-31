@@ -9,7 +9,7 @@ function DiscordSchedulePlan_(items,receipts,now,active,throttle,prepared,result
   const monthEnd=Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1)-tz;
   let at=monthEnd;const actions=[];
   for(const i of items){
-    if(!i.enabled||counts.get(i.key)!==1||!Number.isFinite(i.when))continue;
+    if(!i.enabled||i.sourceError||i.deliveryEvidence&&!receipts[i.key]||counts.get(i.key)!==1||!Number.isFinite(i.when))continue;
     const r=receipts[i.key]||{};
     if(terminal.has(r.state))continue;
     if(r.state==='SENDING'){actions.push({key:i.key,action:'DISPATCH'});continue;}
@@ -82,7 +82,7 @@ function discordSchedulerLock_(fn){
   try{return fn();}finally{l.releaseLock();}
 }
 function discordSchedulerSnapshot_(p,now){
-  const id=p.getProperty('DISCORD_SHEET_ID');if(!id)throw Error('SHEET_NOT_CONFIGURED');
+  const id=p.getProperty('DISCORD_SHEET_ID');if(!id||p.getProperty('DISCORD_SOURCE_LAYOUT')!=='SBR_TABLE_V1'||p.getProperty('DISCORD_HISTORY_SHEET_ID')!==id)throw Error('SBR_TABLE_CONNECTION_REQUIRED');
   const data=discordCalendarReader_().read(id,now),snapshot=discordHistoryStore_(p).snapshot();
   if(snapshot.DISCORD_SHEET_ID!==id)throw Error('SHEET_CONFIGURATION_CHANGED');
   return DiscordSchedulerBuildSnapshot_(data,snapshot,id,discordDeliveryReceiptKey_,discordDeliveryHash_);
@@ -145,7 +145,7 @@ function discordSchedulerWakeV9_(e){
 function DiscordCalendarEditRelevant_(event,workbookId,monthName){
   return !!event&&event.workbookId===workbookId&&event.tab===monthName&&
     Number.isInteger(event.firstColumn)&&Number.isInteger(event.lastColumn)&&
-    event.firstColumn<=26&&event.lastColumn>=24;
+    ((event.firstColumn<=7&&event.lastColumn>=1)||(event.firstColumn<=13&&event.lastColumn>=13));
 }
 function discordSchedulerEditV9_(e){
   if(!e||!e.source||!e.range)return;
@@ -153,7 +153,7 @@ function discordSchedulerEditV9_(e){
   if(p.getProperty('DISCORD_ENABLED')!=='true'||String(e.triggerUid||'')!==p.getProperty('DISCORD_SCHEDULER_EDIT_UID_V9'))return;
   const workbookId=p.getProperty('DISCORD_SHEET_ID'),now=Date.now(),sheet=e.range.getSheet();
   let monthName;
-  try{monthName=CommunityDiscordCore().findTab([sheet.getName()],now);}catch(_){return;}
+  try{monthName=DiscordScheduleMonth_(CommunityDiscordCore(),[sheet.getName()],now);}catch(_){return;}
   if(!DiscordCalendarEditRelevant_({workbookId:e.source.getId(),tab:sheet.getName(),firstColumn:e.range.getColumn(),lastColumn:e.range.getLastColumn()},workbookId,monthName))return;
   discordSchedulerReplanV9_();
 }

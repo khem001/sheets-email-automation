@@ -72,7 +72,7 @@ function CommunityDiscordCore() {
     if(status>=400&&status<500)return 'REJECTED';
     return 'REVIEW_REQUIRED';
   }
-  return {monthAt,findTab,row,poll,plan,payload,classify};
+  return {monthAt,findTab,channel,row,poll,plan,payload,classify};
 }
 
 

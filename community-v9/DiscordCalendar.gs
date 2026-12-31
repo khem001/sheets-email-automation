@@ -27,7 +27,51 @@ function DiscordCalendarReader_(core, deps) {
     return n===undefined?String(c&&c.formattedValue||'').trim():String(n);
   }
   function has(c){return !!(c&&(c.formattedValue||c.hyperlink||(c.chipRuns||[]).length||(c.textFormatRuns||[]).length||c.userEnteredValue));}
+  function readSchedule(workbook,now,options={}) {
+    if(typeof workbook!=='string'||!idPattern.test(workbook))throw Error('INVALID_WORKBOOK');
+    const metadata=deps.tabs(workbook),tab=DiscordScheduleMonth_(core,metadata.map(t=>t.title),now),selected=metadata.find(t=>t.title===tab);
+    const blocks=deps.cells(workbook,tab),errors=[],items=[],ids=new Map(),month=core.monthAt(now);
+    const val=c=>c?.formattedValue??c?.effectiveValue?.stringValue??String(c?.effectiveValue?.numberValue??'');
+    const entered=c=>c?.userEnteredValue||{}, checkbox=c=>entered(c).boolValue;
+    let header=false;
+    for(const block of blocks){
+      if((block.startColumn||0)!==0)throw Error('UNEXPECTED_GRID_RANGE');
+      (block.rowData||[]).forEach((r,index)=>{
+        const row=(block.startRow||0)+index+1,v=r.values||[];
+        if(row===1){
+          if(DiscordScheduleHeaders_().some((h,i)=>String(val(v[i])).trim()!==h))throw Error('SBR_TABLE_HEADER_REQUIRED');
+          header=true;return;
+        }
+        if(!v.slice(0,7).some(has)&&!v.slice(7,12).some(has))return;
+        const enabled=checkbox(v[12])===true, validCheckbox=typeof checkbox(v[12])==='boolean'&&v[12]?.dataValidation?.condition?.type==='BOOLEAN'&&!(v[12].dataValidation.condition.values||[]).length;
+        let when=null,docId=null;
+        try{
+          docId=cellLink(v[5],'doc');ids.set(docId,(ids.get(docId)||0)+1);
+          when=DiscordScheduleWhen_(v[0],v[1],month);
+          const format=Number(val(v[4])),channel=core.channel(String(val(v[2]))),title=String(val(v[3])).trim();
+          if(![1,2,3].includes(format)||!title)throw Error('INVALID_FORMAT_OR_TITLE');
+          let imageId=null,sourceError=null;
+          if(format!==3){try{imageId=cellLink(v[6],'image');}catch(e){sourceError=e.message;}}
+          if(!validCheckbox)sourceError='CHECKBOX_REQUIRED';
+          const status=String(val(v[7])).trim();
+          const deliveryEvidence=!!(status&&!['PENDING','รอส่ง','ยังไม่ส่ง','CANCELLED','ปิดใช้งาน'].includes(status))||[v[8],v[9],v[10]].some(has);
+          const item={key:workbook+'|'+docId,row,sheetId:selected.sheetId,tab,when,channel,format,title,docId,imageId,enabled:validCheckbox&&enabled,sourceError,deliveryEvidence,existingMessage:String(val(v[9])).trim(),table:true};
+          if(channel==='ACTIVITY')item.resultTarget={status:'READY',kind:'SBR_TABLE',joiner:'K'+row,joinerOccupied:has(v[10])};
+          items.push(item);
+          if(sourceError)errors.push({row,code:sourceError,blocking:false});
+        }catch(e){errors.push({row,code:String(e.message||'INVALID_ROW').slice(0,120),blocking:enabled&&(when===null||when+300000>=now)});}
+      });
+    }
+    if(!header)throw Error('SBR_TABLE_HEADER_REQUIRED');
+    const accepted=items.filter(i=>{
+      if(ids.get(i.docId)!==1){errors.push({row:i.row,code:'DUPLICATE_DOC',blocking:i.enabled&&i.when+300000>=now});return false;}
+      return !options.key||options.key===i.key;
+    });
+    accepted.sort((a,b)=>a.when-b.when||a.row-b.row);
+    return {tab,items:accepted,errors};
+  }
   function read(workbook,now,options={}) {
+    if(deps.scheduleTable)return readSchedule(workbook,now,options);
     if(typeof workbook!=='string'||!idPattern.test(workbook))throw Error('INVALID_WORKBOOK');
     const metadata=deps.tabs(workbook);
     const tab=core.findTab(metadata.map(t=>t.title),now);
@@ -88,34 +132,46 @@ function DiscordCalendarReader_(core, deps) {
   return {idFromUrl,cellLink,read};
 }
 
+/** Native monthly SBR Discord table. Dates are Bangkok civil dates, not Doc-title guesses. */
+function DiscordScheduleHeaders_(){return ['วันที่','เวลากำหนดส่ง','ห้อง','หัวข้อ','รูปแบบ','Link File Copy','Link File Pic','สถานะ','เวลาส่งจริง','ลิงก์โพสต์ Discord','ผลโพล','ข้อผิดพลาด','เปิดใช้งาน'];}
+function DiscordScheduleMonth_(core,names,ms){
+  const d=core.monthAt(ms),name=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.month-1]+' '+d.year;
+  const found=names.filter(x=>x===name);if(found.length!==1)throw Error('SBR_MONTH_TAB_REQUIRED: '+name);return name;
+}
+function DiscordScheduleWhen_(dateCell,timeCell,month){
+  const dv=dateCell?.effectiveValue?.numberValue,tv=timeCell?.effectiveValue?.numberValue;
+  let y,m,d,h,min;
+  if(Number.isInteger(dv)){
+    const date=new Date(Date.UTC(1899,11,30)+dv*86400000);y=date.getUTCFullYear();m=date.getUTCMonth()+1;d=date.getUTCDate();
+  }else{
+    const s=String(dateCell?.formattedValue||'').trim(),iso=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/),thai=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if(iso){y=+iso[1];m=+iso[2];d=+iso[3];}else if(thai){d=+thai[1];m=+thai[2];y=+thai[3];}else throw Error('INVALID_SCHEDULE_DATE');
+  }
+  if(y!==month.year||m!==month.month||d<1||d>new Date(Date.UTC(y,m,0)).getUTCDate())throw Error('INVALID_SCHEDULE_DATE');
+  if(typeof tv==='number'){
+    const minutes=Math.round(tv*1440);
+    if(tv<0||tv>=1||Math.abs(minutes-tv*1440)>0.00001)throw Error('INVALID_SCHEDULE_TIME');
+    h=Math.floor(minutes/60);min=minutes%60;
+  }else{
+    const match=String(timeCell?.formattedValue||'').trim().match(/^(\d{1,2}):(\d{2})$/);
+    if(!match)throw Error('INVALID_SCHEDULE_TIME');h=+match[1];min=+match[2];
+  }
+  if(h>23||min>59)throw Error('INVALID_SCHEDULE_TIME');
+  return Date.UTC(y,m-1,d,h,min)-7*3600000;
+}
 function discordCalendarOwner_(){
   const a=Session.getActiveUser().getEmail(),b=Session.getEffectiveUser().getEmail();
   if(!a||!b||a.toLowerCase()!==b.toLowerCase())throw Error('ไม่มีสิทธิ์จัดการ Discord');
 }
 function discordCalendarReader_(options={}){
-  const properties=PropertiesService.getScriptProperties(),snapshot=properties.getProperties();
-  let cache=null;
-  if(options.preview){try{cache=CacheService.getScriptCache();}catch(e){}}
-  const loadTitle=DiscordCalendarTitleLoader_({cache,refresh:options.refresh===true,ttl:120,load:id=>{
-    try{const f=DriveApp.getFileById(id);if(f.getMimeType()!=='application/vnd.google-apps.document')throw Error('INVALID_DOC_TYPE');return f.getName();}catch(e){throw Error('DOC_ACCESS_OR_TYPE_ERROR');}
-  }});
   return DiscordCalendarReader_(CommunityDiscordCore(),{
+    scheduleTable:true,
     tabs:id=>(Sheets.Spreadsheets.get(id,{fields:'sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)))'}).sheets||[]).map(s=>s.properties),
-    resultGrid:options.preview?(id,selected)=>{
-      const g=selected.gridProperties||{},rows=Math.min(200,Number(g.rowCount)||0),cols=Math.min(80,Number(g.columnCount)||0);
-      if(rows<1||cols<3)throw Error('RESULT_LAYOUT_UNAVAILABLE');
-      const range="'"+selected.title.replace(/'/g,"''")+"'!A1:"+discordActivityColumn_(cols-1)+rows;
-      const result=Sheets.Spreadsheets.get(id,{ranges:[range],fields:'sheets(properties(sheetId),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,effectiveValue))))'});
-      if(!result.sheets||result.sheets.length!==1||result.sheets[0].properties.sheetId!==selected.sheetId)throw Error('RESULT_SHEET_CHANGED');
-      return result.sheets[0].data||[];
-    }:null,
     cells:(id,tab)=>{
-      const result=Sheets.Spreadsheets.get(id,{ranges:["'"+tab.replace(/'/g,"''")+"'!X:Z"],fields:'sheets(data(startRow,startColumn,rowData(values(formattedValue,effectiveValue,userEnteredValue,hyperlink,chipRuns,textFormatRuns,userEnteredFormat(textFormat(link)))))'});
+      const result=Sheets.Spreadsheets.get(id,{ranges:["'"+tab.replace(/'/g,"''")+"'!A:M"],fields:'sheets(data(startRow,startColumn,rowData(values(formattedValue,effectiveValue,userEnteredValue,hyperlink,chipRuns,textFormatRuns,userEnteredFormat(textFormat(link)),dataValidation)))'});
       if(!result.sheets||result.sheets.length!==1)throw Error('MONTH_READ_FAILED');
       return result.sheets[0].data||[];
-    },
-    docTitle:loadTitle,
-    enabled:key=>snapshot[discordCalendarOptOutKey_(key)]!=='1'
+    }
   });
 }
 function discordCalendarOptOutKey_(key){
@@ -129,36 +185,49 @@ function discordReadCalendar(forceRefresh){
 }
 function discordSetCalendarSource(id){
   discordCalendarOwner_();
-  const l=LockService.getScriptLock();if(!l.tryLock(5000))throw Error('ระบบกำลังบันทึก');
-  let data;
-  try{
-    if(id===PropertiesService.getScriptProperties().getProperty('DISCORD_HISTORY_SHEET_ID'))throw Error('HISTORY_SOURCE_CONFLICT');
-    data=discordCalendarReader_().read(id,Date.now());
-    PropertiesService.getScriptProperties().setProperties({DISCORD_SHEET_ID:id,DISCORD_ENABLED:'false'});
-  }catch(e){throw Error('ไม่สามารถเชื่อมชีตหรืออ่านแท็บเดือนปัจจุบันได้');}finally{l.releaseLock();}
+  if(typeof id!=='string'||!/^[A-Za-z0-9_-]{10,180}$/.test(id))throw Error('INVALID_WORKBOOK');
+  const data=discordSchedulerLock_(()=>{
+    const p=PropertiesService.getScriptProperties();
+    if(p.getProperty('DISCORD_ENABLED')==='true')throw Error('หยุดโพสต์ก่อนเปลี่ยนแหล่งข้อมูล');
+    const prior=p.getProperty('DISCORD_SHEET_ID'),historyId=p.getProperty('DISCORD_HISTORY_SHEET_ID');
+    if(historyId&&historyId!==id)throw Error('HISTORY_MIGRATION_REQUIRED');
+    if(prior&&prior!==id&&Object.keys(p.getProperties()).some(k=>k.startsWith('DC_RECEIPT_')))throw Error('RECEIPT_MIGRATION_REQUIRED');
+    if(registeredTabs_(p.getProperties()).some(t=>t.id===id))throw Error('DISCORD_EMAIL_SOURCE_CONFLICT');
+    const book=discordHistoryPrivateBook_(id);
+    const result=discordCalendarReader_().read(id,Date.now());
+    const proof=discordHistoryConnectTable_(p,id,book);
+    p.setProperties({DISCORD_SHEET_ID:id,DISCORD_HISTORY_SHEET_ID:id,DISCORD_HISTORY_PROOF_V1:proof,DISCORD_SOURCE_LAYOUT:'SBR_TABLE_V1',DISCORD_ENABLED:'false'},false);
+    return result;
+  });
   discordAutomationCleanupIfOff_();return data;
 }
 function discordSetPostEnabled(key,enabled){
   discordCalendarOwner_();
   if(typeof enabled!=='boolean')throw Error('สถานะไม่ถูกต้อง');
-  const l=LockService.getScriptLock();if(!l.tryLock(5000))throw Error('ระบบกำลังบันทึก');
-  try{
-    const p=PropertiesService.getScriptProperties(), id=p.getProperty('DISCORD_SHEET_ID');
-    if(!id)throw Error('ยังไม่ได้เชื่อมชีต');
-    // Owner-only opt-out mutation. No Sheets/Drive calls on each checkbox click.
-    // Durable receipt states lock items that may already have been delivered.
+  discordSchedulerLock_(()=>{
+    const p=PropertiesService.getScriptProperties(),id=p.getProperty('DISCORD_SHEET_ID');
+    if(!id||p.getProperty('DISCORD_SOURCE_LAYOUT')!=='SBR_TABLE_V1')throw Error('เชื่อมไฟล์ SBR Discord ก่อน');
     if(typeof key!=='string'||!key.startsWith(id+'|')||! /^[A-Za-z0-9_-]{10,180}$/.test(key.slice(id.length+1)))throw Error('รหัสโพสต์ไม่ถูกต้อง');
     const receipt=discordHistoryStore_(p).read(key);
-    if(receipt){if(receipt.messageId||receipt.pollId||['SENT','SENDING','REVIEW_REQUIRED','PARTIAL'].includes(receipt.state))throw Error('โพสต์นี้มีหลักฐานการส่งแล้วหรืออยู่ระหว่างตรวจสอบ');}
-    const k=discordCalendarOptOutKey_(key);
-    if(enabled)p.deleteProperty(k);else p.setProperty(k,'1');
-  }finally{l.releaseLock();}
-  // Disabling is already enforced by the live dispatch gate. Enabling may advance the next wake.
-  if(enabled&&PropertiesService.getScriptProperties().getProperty('DISCORD_ENABLED')==='true'){
+    if(receipt&&(receipt.messageId||receipt.pollId||['SENT','SENDING','REVIEW_REQUIRED','PARTIAL'].includes(receipt.state)))throw Error('โพสต์นี้มีหลักฐานการส่งแล้วหรืออยู่ระหว่างตรวจสอบ');
+    const now=Date.now(),item=discordCalendarReader_().read(id,now,{key}).items.find(i=>i.key===key);
+    if(!item||item.deliveryEvidence)throw Error('ไม่พบโพสต์ที่แก้ไขได้');
+    const request={updateCells:{range:{sheetId:item.sheetId,startRowIndex:item.row-1,endRowIndex:item.row,startColumnIndex:12,endColumnIndex:13},rows:[{values:[{userEnteredValue:{boolValue:enabled},dataValidation:{condition:{type:'BOOLEAN'},strict:true,showCustomUi:true}}]}],fields:'userEnteredValue,dataValidation'}};
+    Sheets.Spreadsheets.batchUpdate({requests:[request]},id);
+    const confirmed=discordCalendarReader_().read(id,now,{key}).items.find(i=>i.key===key);
+    if(!confirmed||confirmed.row!==item.row||confirmed.enabled!==enabled||confirmed.deliveryEvidence)throw Error('CHECKBOX_WRITE_REVIEW_REQUIRED');
+  });
+  if(PropertiesService.getScriptProperties().getProperty('DISCORD_ENABLED')==='true'){
     try{discordSchedulerReplanV9_();}
     catch(e){discordAutomationFailClosed_('REPLAN_REQUIRED');return {key,enabled,postingPaused:true};}
   }
   return {key,enabled};
+}
+/** Explicit refresh after API-based plan imports (Google API edits do not invoke onEdit). */
+function discordRefreshSchedule(){
+  discordCalendarOwner_();
+  if(PropertiesService.getScriptProperties().getProperty('DISCORD_ENABLED')==='true')discordSchedulerReplanV9_();
+  return {ok:true};
 }
 
 /** Preview cache is advisory only: scheduling and dispatch never consume it. */

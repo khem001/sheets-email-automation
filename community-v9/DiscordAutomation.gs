@@ -41,7 +41,7 @@ function DiscordAutomationService_(d){
       const check=d.permissions(c);
       if(check.length!==4||check.some(x=>!x.ready))throw Error('BOT_PERMISSION_REQUIRED: '+check.filter(x=>!x.ready).map(x=>x.role+':'+x.missing.join(',')).join('; '));
       const now=d.now(),s=d.snapshot(now);
-      if(s.data.errors.length)throw Error('CALENDAR_ROWS_REQUIRE_REVIEW');
+      if(s.data.errors.some(e=>e.blocking!==false))throw Error('CALENDAR_ROWS_REQUIRE_REVIEW');
       const plan=d.plan(s,now);
       try{
         d.installEdit(c.sheetId);
