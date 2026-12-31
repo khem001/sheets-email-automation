@@ -19,6 +19,14 @@ function DiscordSettingsService_(p, request, lock, authorize) {
   };
 }
 
+/** Never return upstream body, token, or arbitrary error messages. */
+function DiscordSettingsHttpError_(status,body,path){
+  let code=null;try{const j=JSON.parse(String(body||''));if(Number.isSafeInteger(j?.code)&&j.code>=0&&j.code<=999999)code=j.code;}catch(_){}
+  const route=path==='/users/@me'?'BOT_IDENTITY':path.indexOf('/guilds?')>=0?'SERVER_LIST':'CHANNEL_LIST';
+  const edge=(status===403&&(code===40333||code===1020||/\berror\s*code\s*[: ]\s*1020\b/i.test(String(body||''))||/cloudflare|access denied|please enable cookies/i.test(String(body||''))));
+  const label=edge?'Discord ปฏิเสธคำขอจากเครือข่าย/API client':status===401?'Bot Token ไม่ถูกต้องหรือหมดอายุ':code===50001?'Bot ไม่มีสิทธิ์เข้าถึงทรัพยากร':code===50013?'Bot มีสิทธิ์ไม่เพียงพอ':code===10004?'Discord ไม่พบ Server':status===429?'Discord จำกัดคำขอ กรุณาลองใหม่ภายหลัง':status===403||status===404?'Discord ปฏิเสธการเข้าถึงหรือไม่พบทรัพยากร':'Discord ตอบกลับผิดปกติ';
+  return label+' ['+route+' HTTP '+status+(code!==null?' / '+code:edge?' / EDGE_BLOCK':'')+']';
+}
 function discordSettingsService_(){
   const authorize=()=>{
     const active=Session.getActiveUser().getEmail();
@@ -30,10 +38,7 @@ function discordSettingsService_(){
     if(!/^\/(users\/@me(?:\/guilds\?limit=200)?|guilds\/\d{15,22}\/channels)$/.test(path))throw new Error('คำขอไม่ถูกต้อง');
     let response;try{response=UrlFetchApp.fetch('https://discord.com/api/v10'+path,{method:'get',headers:{Authorization:'Bot '+token},muteHttpExceptions:true,followRedirects:false,validateHttpsCertificates:true});}catch(e){throw new Error('เชื่อมต่อ Discord ไม่สำเร็จ');}
     const code=response.getResponseCode();
-    if(code===401)throw new Error('Bot Token ไม่ถูกต้องหรือหมดอายุ');
-    if(code===403||code===404)throw new Error('Bot ไม่สามารถเข้าถึง Server นี้');
-    if(code===429)throw new Error('Discord จำกัดคำขอ กรุณาลองใหม่ภายหลัง');
-    if(code!==200)throw new Error('Discord ตอบกลับผิดปกติ');
+    if(code!==200)throw new Error(DiscordSettingsHttpError_(code,response.getContentText(),path));
     try{return JSON.parse(response.getContentText());}catch(e){throw new Error('ข้อมูล Discord ไม่ถูกต้อง');}
   };
   return DiscordSettingsService_(PropertiesService.getScriptProperties(),request,lock,authorize);

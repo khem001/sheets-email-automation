@@ -20,4 +20,8 @@ test('reject incomplete mapping',()=>assert.throws(()=>s.save(ids[1],{GENERAL:id
 test('reject voice channel mapping',()=>assert.throws(()=>s.save(ids[1],{...mapping,GENERAL:ids[0]})));
 test('persist valid mapping without enabling posts',()=>{const out=s.save(ids[1],mapping);assert.equal(out.channels.AISNAP,ids[5]);assert.equal(out.enabled,false);assert.ok(!JSON.stringify(out).includes(t));});
 test('disconnect disables and removes credentials',()=>{const before=calls;const out=s.disconnect();assert.equal(out.configured,false);assert.equal(out.enabled,false);assert.equal(store.has('DISCORD_BOT_TOKEN'),false);assert.equal(calls,before);});
+const explain=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'DiscordSettings.gs'),'utf8')+'\nDiscordSettingsHttpError_;');
+const route='/guilds/'+ids[1]+'/channels';
+test('API client restriction separated from permission errors',()=>{assert.match(explain(403,'{"code":40333,"message":"internal network error"}',route),/CHANNEL_LIST HTTP 403 \/ 40333/);assert.match(explain(403,'error code: 1020',route),/EDGE_BLOCK/);assert.match(explain(403,'{"code":50001}',route),/50001/);assert.match(explain(403,'{"code":50013}',route),/50013/);assert.match(explain(404,'{"code":10004}',route),/10004/);});
+test('diagnostic never leaks upstream text or credentials',()=>{const x=explain(403,JSON.stringify({code:50001,message:t}),route);assert.ok(!x.includes(t));assert.ok(!explain(403,'<html>'+t+'</html>',route).includes(t));assert.match(explain(429,'{}','/users/@me/guilds?limit=200'),/SERVER_LIST HTTP 429/);});
 console.log(n+'/'+n+' passed');
