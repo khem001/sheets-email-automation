@@ -1,0 +1,11 @@
+# SBR Drive Webhook — QA candidate (disabled by default)
+
+ใช้ Worker sbr-discord-relay เดิม เพิ่ม /sbr/drive-notify โดยคงโค้ด relay และ secret SBR_RELAY_KEY เดิมทั้งหมด ไม่ใช้ polling, cron หรือฐานข้อมูลเพิ่ม
+
+**ห้าม deploy Community Manager ทั้งชุดแบบ anonymous**: legacy Email admin_ ตรวจ effective user เท่านั้น จึงต้องคง deployment หลัก MYSELF. Callback.gs + manifest เป็น callback-only version ของ Apps Script project เดิม (แชร์ Script Properties/clock). มีเพียง HTTP receiver ไม่รวม Email/Discord/UI RPC. ต้องหยุดโพสต์และงาน Email, backup HEAD, สร้าง callback-only version, restore private HEAD ทั้งชุดทันที ก่อนเปิด webhook. ทดสอบจริงว่าการสร้าง clock จาก callback version เรียก HEAD ของโปรเจกต์ได้; หากไม่ได้ ให้หยุดและ archive callback. ห้ามแทน deployment หลัก. หากนโยบาย Workspace ไม่อนุญาต anonymous callback ให้หยุด ไม่เปลี่ยนสิทธิ์ UI.
+
+ตั้ง secret แบบสุ่ม 32 bytes hex ที่ Worker SBR_DRIVE_WEBHOOK_KEY และ Script Properties DISCORD_WEBHOOK_KEY ให้ตรงกัน (ไม่ใช้ Relay Key, ไม่ใส่ GitHub หรือแชต). ตั้ง Worker secret SBR_DRIVE_CALLBACK_URL เป็น URL /exec ของ callback-only version. รักษา bindings เดิม. หลัง restore HEAD และเปิดโพสต์ QA เท่านั้น เรียก communityDiscordWebhookStart จาก editor (owner); communityDiscordWebhookStatus ตรวจสถานะ; communityDiscordWebhookStop ยกเลิก opt-in. Watch หมดอายุเอง, ต่ออายุ ~22 ชั่วโมงด้วย timer เดิม, retry ไม่เกิน 3 ครั้ง. ไม่ใช้ Google Cloud Project ใหม่หรือ OAuth token บน Worker.
+
+ทุก notification ที่ผ่าน auth ยังเรียก callback เล็ก ๆ หนึ่งครั้ง; debounce 10s สูงสุด 30s รวมการอ่านกำหนดการ ใช้ timer เดิม ไม่เลื่อน delivery/result wake ที่ใกล้กว่า. Fingerprint เฉพาะข้อมูล schedule ที่ parse แล้ว ไม่รวม title, styling, สถานะส่งหรือประวัติ; การบันทึกประวัติอาจทำให้เกิดการอ่านตรวจหนึ่งรอบ แต่ไม่เขียนชีตหรือส่งซ้ำ. ตัวรับไม่รับคำสั่งส่งหรือ sheet ID. ไม่มี polling fallback; หาก Google ไม่ส่ง notification ให้ใช้ปุ่มตรวจสอบรายการเดิม. Google clock อาจช้า, 10/30s เป็น debounce policy ไม่ใช่ SLA.
+
+QA gates: unauthenticated GET only plain text, unsigned POST no mutation, actual watch registration/renewal, callback clock execution in restored HEAD, API edit without manual refresh, replay/out-of-order, no loops from receipt writes, pause, prior relay/Email regression. No production until verified.
