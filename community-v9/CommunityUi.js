@@ -100,7 +100,7 @@ function installCommunityUiV9_(){
       activation.disabled=!s.enabled&&(!s.configured||!s.sheetId||s.sheetId!==s.historySheetId||Object.keys(s.channels).length!==4);
       row(card,'โพสต์อัตโนมัติ',s.enabled?'เปิดอยู่':'ปิดอยู่',activation);
       row(card,'Scheduler',s.trigger.ready?'มี Trigger · '+date(s.trigger.nextAt):'ยังไม่พร้อม',null,'script');
-      if(s.schedulerError)card.append(make('p','community-note muted','ระบบต้องตรวจสอบ Trigger หรือข้อมูลปฏิทินก่อนเปิดอีกครั้ง'));
+      if(s.schedulerError)card.append(make('p','community-note muted','ระบบต้องตรวจสอบ Trigger หรือข้อมูลปฏิทินก่อนเปิดอีกครั้ง'+(s.schedulerErrorCode?' · '+s.schedulerErrorCode:'')));
       row(card,'โพล',s.poll.hours+' ชั่วโมง · '+(s.poll.multiselect?'หลายคำตอบ':'คำตอบเดียว'),btn('จัดการ',pollModal));
       row(card,'Reaction',(s.reaction?.hours||24)+' ชั่วโมงก่อนเก็บผล',btn('จัดการ',pollModal));
     }

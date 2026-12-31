@@ -106,6 +106,13 @@ function discordSchedulerReplanV9_(){
     return timer.reconcile(plan.actions.length?now:plan.at);
   });
 }
+/** Diagnostics expose only known internal codes, never arbitrary API text, URLs or credentials. */
+function DiscordSchedulerErrorCode_(stage,error){
+  const safeStage=['SNAPSHOT','PREPARE','DISPATCH','RESULT','REPLAN','EDIT'].includes(stage)?stage:'UNKNOWN';
+  const message=String(error?.message||'');
+  const code=/^(?:(?:HISTORY|SBR|DISCORD|SCHEDULER|CALENDAR|MONTH|SHEET|TRIGGER|INVALID|RECEIPT|MISSING|MULTIPLE|WELCOME|RESULT|BOT|ROOM)_[A-Z0-9_]{1,100})$/.test(message)?message:'UNEXPECTED_ERROR';
+  return safeStage+'_'+code;
+}
 function discordSchedulerWakeV9_(e){
   const p=PropertiesService.getScriptProperties();
   const claimed=discordSchedulerLock_(()=>{
@@ -118,6 +125,7 @@ function discordSchedulerWakeV9_(e){
     return p.getProperty('DISCORD_SHEET_ID');
   });
   if(!claimed)return;
+  let stage='SNAPSHOT';
   try{
     if(p.getProperty('DISCORD_SHEET_ID')!==claimed)return;
     const now=Date.now(),s=discordSchedulerSnapshot_(p,now);
@@ -125,6 +133,7 @@ function discordSchedulerWakeV9_(e){
     for(const a of plan.actions){
       if(p.getProperty('DISCORD_ENABLED')!=='true'||p.getProperty('DISCORD_SHEET_ID')!==claimed)break;
       if(Date.now()-now>180000)break;
+      stage=a.action==='PREPARE'?'PREPARE':a.action==='COLLECT_RESULT'?'RESULT':'DISPATCH';
       if(a.action==='PREPARE'){
         const i=s.data.items.find(x=>x.key===a.key);
         // Metadata-only preparation: body and image remain deferred until dispatch.
@@ -136,10 +145,11 @@ function discordSchedulerWakeV9_(e){
         if(result&&result.state==='BUSY')return; // retain recovery wake; avoid tight retries.
       }
     }
+    stage='REPLAN';
     if(p.getProperty('DISCORD_SHEET_ID')===claimed)discordSchedulerReplanV9_();
   }catch(e){
     // Fail closed: do not retry indefinitely on an invalid calendar/configuration.
-    discordSchedulerLock_(()=>{if(p.getProperty('DISCORD_SHEET_ID')!==claimed)return;p.setProperty('DISCORD_SCHEDULER_ERROR','SCHEDULER_REVIEW_REQUIRED');p.setProperty('DISCORD_ENABLED','false');discordSchedulerTimer_().reconcile(null);});
+    discordSchedulerLock_(()=>{if(p.getProperty('DISCORD_SHEET_ID')!==claimed)return;p.setProperty('DISCORD_SCHEDULER_ERROR',DiscordSchedulerErrorCode_(stage,e));p.setProperty('DISCORD_ENABLED','false');discordSchedulerTimer_().reconcile(null);});
   }
 }
 
@@ -156,5 +166,5 @@ function discordSchedulerEditV9_(e){
   let monthName;
   try{monthName=sheet.getName()==='Welcome'?'Welcome':DiscordScheduleMonth_(CommunityDiscordCore(),[sheet.getName()],now);}catch(_){return;}
   if(!DiscordCalendarEditRelevant_({workbookId:e.source.getId(),tab:sheet.getName(),firstColumn:e.range.getColumn(),lastColumn:e.range.getLastColumn()},workbookId,monthName))return;
-  try{discordSchedulerReplanV9_();}catch(e){discordAutomationFailClosed_('REPLAN_REQUIRED');}
+  try{discordSchedulerReplanV9_();}catch(e){discordAutomationFailClosed_(DiscordSchedulerErrorCode_('EDIT',e));}
 }

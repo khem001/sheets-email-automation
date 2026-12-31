@@ -15,7 +15,7 @@ function CommunityDiscordReadModel_(d){
     const hours=Number(get(p,'DISCORD_POLL_HOURS')||24),reactionHours=Number(get(p,'DISCORD_REACTION_HOURS')||24);
     const timer=parse(get(p,'DISCORD_SCHEDULER_TIMER_V9'));
     const timers=d.timers();
-    return {configured:!!get(p,'DISCORD_BOT_TOKEN'),botName:get(p,'DISCORD_BOT_NAME').slice(0,100),guildId:isId(get(p,'DISCORD_GUILD_ID'))?get(p,'DISCORD_GUILD_ID'):'',channels,sheetId:/^[A-Za-z0-9_-]{10,180}$/.test(get(p,'DISCORD_SHEET_ID'))?get(p,'DISCORD_SHEET_ID'):'',historySheetId:/^[A-Za-z0-9_-]{10,180}$/.test(get(p,'DISCORD_HISTORY_SHEET_ID'))?get(p,'DISCORD_HISTORY_SHEET_ID'):'',enabled:get(p,'DISCORD_ENABLED')==='true',schedulerError:!!get(p,'DISCORD_SCHEDULER_ERROR'),poll:{hours:Number.isInteger(hours)&&hours>=1&&hours<=168?hours:24,multiselect:get(p,'DISCORD_POLL_MULTI')==='true'},reaction:{hours:Number.isInteger(reactionHours)&&reactionHours>=1&&reactionHours<=168?reactionHours:24},trigger:{count:timers.length,ready:timers.length===1&&timers[0]===timer.id,nextAt:Number.isFinite(timer.at)&&timers.includes(timer.id)?timer.at:null}};
+    return {configured:!!get(p,'DISCORD_BOT_TOKEN'),botName:get(p,'DISCORD_BOT_NAME').slice(0,100),guildId:isId(get(p,'DISCORD_GUILD_ID'))?get(p,'DISCORD_GUILD_ID'):'',channels,sheetId:/^[A-Za-z0-9_-]{10,180}$/.test(get(p,'DISCORD_SHEET_ID'))?get(p,'DISCORD_SHEET_ID'):'',historySheetId:/^[A-Za-z0-9_-]{10,180}$/.test(get(p,'DISCORD_HISTORY_SHEET_ID'))?get(p,'DISCORD_HISTORY_SHEET_ID'):'',enabled:get(p,'DISCORD_ENABLED')==='true',schedulerError:!!get(p,'DISCORD_SCHEDULER_ERROR'),schedulerErrorCode:/^(?:SNAPSHOT|PREPARE|DISPATCH|RESULT|REPLAN|EDIT|UNKNOWN)_(?:(?:HISTORY|SBR|DISCORD|SCHEDULER|CALENDAR|MONTH|SHEET|TRIGGER|INVALID|RECEIPT|MISSING|MULTIPLE|WELCOME|RESULT|BOT|ROOM)_[A-Z0-9_]{1,100}|UNEXPECTED_ERROR)$/.test(get(p,'DISCORD_SCHEDULER_ERROR'))?get(p,'DISCORD_SCHEDULER_ERROR'):null,poll:{hours:Number.isInteger(hours)&&hours>=1&&hours<=168?hours:24,multiselect:get(p,'DISCORD_POLL_MULTI')==='true'},reaction:{hours:Number.isInteger(reactionHours)&&reactionHours>=1&&reactionHours<=168?reactionHours:24},trigger:{count:timers.length,ready:timers.length===1&&timers[0]===timer.id,nextAt:Number.isFinite(timer.at)&&timers.includes(timer.id)?timer.at:null}};
   }
   function history(p){
     return Object.keys(p).filter(k=>k.startsWith('DC_RECEIPT_')).map(k=>receipt(p[k])).filter(Boolean).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
@@ -192,6 +192,18 @@ function DiscordScheduleProjectionVerify_(item,requests,block,linkOf){
     if(actual!==expected)throw Error('SBR_PROJECTION_VERIFY_REQUIRED');
   }
 }
+/** Read the same authoritative A:B values used by the receipt write verification.
+ * Avoid mixing SpreadsheetApp's cached grid with Sheets API writes in one execution. */
+function DiscordHistoryReadPairs_(id,read){
+  const result=read(id,"'Discord History'!A2:B",{valueRenderOption:'UNFORMATTED_VALUE'});
+  const rows=result?.values??[];
+  if(!Array.isArray(rows)||rows.length>10000)throw Error('HISTORY_CAPACITY_REVIEW');
+  if(rows.some(row=>!Array.isArray(row)||row.length!==2||typeof row[0]!=='string'||typeof row[1]!=='string'))throw Error('HISTORY_ROW_INVALID');
+  return rows;
+}
+function discordHistoryReadPairs_(id){
+  return DiscordHistoryReadPairs_(id,(book,range,opts)=>Sheets.Spreadsheets.Values.get(book,range,opts));
+}
 function discordHistoryStore_(p){
   const id=p.getProperty('DISCORD_HISTORY_SHEET_ID'),legacy=k=>p.getProperty(k);
   if(!id)return {read:key=>JSON.parse(legacy(discordDeliveryReceiptKey_(key))||'null'),write:(key,r)=>p.setProperty(discordDeliveryReceiptKey_(key),JSON.stringify(r)),snapshot:()=>p.getProperties()};
@@ -199,9 +211,9 @@ function discordHistoryStore_(p){
   function get(){
     if(p.getProperty('DISCORD_HISTORY_SHEET_ID')!==id)throw Error('HISTORY_SOURCE_CHANGED');
     if(ledger)return ledger;
-    const book=discordHistoryPrivateBook_(id),tabs=discordHistoryTabs_(book,false),history=tabs['Discord History'];
+    const book=discordHistoryPrivateBook_(id),tabs=discordHistoryTabs_(book,false);
     ledger=DiscordHistoryLedger_({
-      rows:()=>{const n=history.getLastRow()-1;if(n<0||n>10000)throw Error('HISTORY_CAPACITY_REVIEW');return n?history.getRange(2,1,n,2).getValues():[];},
+      rows:()=>discordHistoryReadPairs_(id),
       hash:discordDeliveryHash_,keyOf:discordDeliveryReceiptKey_,legacy,proof:()=>p.getProperty('DISCORD_HISTORY_PROOF_V1'),setProof:v=>p.setProperty('DISCORD_HISTORY_PROOF_V1',v),
       write:(row,pair,r)=>{
         const snap=r.resultJob?.state==='READY'?r.resultJob.snapshot:null,reason=r.resultJob?.state==='REVIEW'?r.resultJob.reason:r.reason;
@@ -241,9 +253,8 @@ function discordHistoryStore_(p){
 }
 /** Verify an inactive workbook using its archived proof, without touching its receipts. */
 function discordHistoryVerifyBook_(id,proof){
-  const book=discordHistoryPrivateBook_(id),tabs=discordHistoryTabs_(book,false),h=tabs['Discord History'],n=h.getLastRow()-1;
-  if(n<0||n>10000)throw Error('HISTORY_CAPACITY_REVIEW');
-  const ledger=DiscordHistoryLedger_({rows:()=>n?h.getRange(2,1,n,2).getValues():[],hash:discordDeliveryHash_,keyOf:discordDeliveryReceiptKey_,proof:()=>proof,legacy:()=>null});
+  const book=discordHistoryPrivateBook_(id);discordHistoryTabs_(book,false);
+  const ledger=DiscordHistoryLedger_({rows:()=>discordHistoryReadPairs_(id),hash:discordDeliveryHash_,keyOf:discordDeliveryReceiptKey_,proof:()=>proof,legacy:()=>null});
   const snapshot=ledger.snapshot({});
   if(Object.values(snapshot).some(raw=>!JSON.parse(raw).key.startsWith(id+'|')))throw Error('HISTORY_SOURCE_CHANGED');
   return snapshot;
