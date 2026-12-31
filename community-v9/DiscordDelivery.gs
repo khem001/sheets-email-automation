@@ -42,7 +42,7 @@ function DiscordDelivery_(core,d){
       try{
         prepared=d.prepare(item,config);
         if(!prepared||!prepared.message||!prepared.digest||((item.format===2)!==!!prepared.poll)||((item.format!==3)!==!!prepared.image))throw Error('INVALID_PAYLOAD');
-      }catch(e){return persist(receipt&&receipt.messageId?'REVIEW_REQUIRED':'REJECTED',{reason:'SOURCE_INVALID_OR_UNAVAILABLE'});}
+      }catch(e){return persist(receipt&&receipt.messageId?'REVIEW_REQUIRED':'REJECTED',{reason:DiscordSourceReason_(e)});}
       const signature=d.hash(JSON.stringify([key,item.when,item.format,channelId,config.guildId,config.botId,prepared.digest]));
       if(receipt&&receipt.signature!==signature)return persist('REVIEW_REQUIRED',{reason:'SOURCE_OR_DESTINATION_CHANGED'});
       if(!receipt)receipt={key,signature,channelId,guildId:config.guildId,when:item.when,format:item.format,channelRole:item.channel,attempts:{message:0,poll:0},resultSpec:item.channel==='ACTIVITY'&&Array.isArray(prepared.reactions)?{version:1,emojis:prepared.reactions.slice(),poll:!!prepared.poll,hours:prepared.poll?prepared.poll.poll?.duration:(prepared.reactionHours??24),reactionHours:prepared.reactionHours??24,botId:config.botId,guildId:config.guildId}:null};
@@ -142,6 +142,34 @@ function discordDeliveryHash_(value){
   return digest.map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
 }
 function discordDeliveryReceiptKey_(key){return 'DC_RECEIPT_'+discordDeliveryHash_(key);}
+/** Detect supported raster formats from the actual bytes, not the Drive label. */
+function DiscordAttachmentType_(bytes){
+  if(!bytes||!Number.isInteger(bytes.length)||bytes.length<=0||bytes.length>8*1024*1024)throw Error('IMAGE_SIZE_INVALID');
+  const sig=Array.from(bytes.slice(0,16),x=>(x+256)%256);
+  const ascii=(a,b)=>String.fromCharCode.apply(null,sig.slice(a,b));
+  if(sig.length>=8&&sig.slice(0,8).join(',')==='137,80,78,71,13,10,26,10')return {type:'image/png',ext:'png'};
+  if(sig.length>=3&&sig[0]===255&&sig[1]===216&&sig[2]===255)return {type:'image/jpeg',ext:'jpg'};
+  if(['GIF87a','GIF89a'].includes(ascii(0,6)))return {type:'image/gif',ext:'gif'};
+  if(ascii(0,4)==='RIFF'&&ascii(8,12)==='WEBP'&&['VP8 ','VP8L','VP8X'].includes(ascii(12,16)))return {type:'image/webp',ext:'webp'};
+  throw Error('IMAGE_SIGNATURE_INVALID');
+}
+function DiscordAttachmentPrepare_(file){
+  let size,blob,bytes;
+  try{size=file.getSize();}catch(e){throw Error('IMAGE_READ_FAILED');}
+  if(!Number.isFinite(size)||size<=0||size>8*1024*1024)throw Error('IMAGE_SIZE_INVALID');
+  try{blob=file.getBlob();bytes=blob.getBytes();}catch(e){throw Error('IMAGE_READ_FAILED');}
+  const detected=DiscordAttachmentType_(bytes);
+  // Only the local attachment metadata is changed, never the source Drive file or bytes.
+  try{blob=blob.setContentType(detected.type).setName('attachment.'+detected.ext);
+    if(blob.getContentType()!==detected.type||blob.getName()!=='attachment.'+detected.ext)throw Error('metadata');
+  }catch(e){throw Error('IMAGE_ATTACHMENT_INVALID');}
+  return {blob,bytes};
+}
+/** Only controlled error codes may leave the preparation path. */
+function DiscordSourceReason_(e){
+  const code=String(e?.message||'');
+  return ['DOC_READ_FAILED','DOC_LINK_OFFSET_MISMATCH','INVALID_LINK_RUN','PAYLOAD_INVALID','INVALID_PAYLOAD','INVALID_REACTION_DURATION','IMAGE_READ_FAILED','IMAGE_SIZE_INVALID','IMAGE_SIGNATURE_INVALID','IMAGE_ATTACHMENT_INVALID'].includes(code)?code:'SOURCE_INVALID_OR_UNAVAILABLE';
+}
 function discordDeliveryService_(){
   const p=PropertiesService.getScriptProperties(),core=CommunityDiscordCore(),history=discordHistoryStore_(p);
   function config(){
@@ -184,21 +212,18 @@ function discordDeliveryService_(){
     hash:discordDeliveryHash_,
     channel:(c,id)=>call(c,'/channels/'+id,'get'),
     prepare:(item,c)=>{
-      const source=discordReadDocLinks_(DocumentApp.openById(item.docId).getBody());
+      let body;try{body=DocumentApp.openById(item.docId).getBody();}catch(e){throw Error('DOC_READ_FAILED');}
+      let source;try{source=discordReadDocLinks_(body);}catch(e){if(e?.message==='DOC_LINK_OFFSET_MISMATCH')throw e;throw Error('DOC_READ_FAILED');}
       const hours=Number(p.getProperty('DISCORD_POLL_HOURS')||24),multiselect=p.getProperty('DISCORD_POLL_MULTI')==='true';
       const reactionHours=Number(p.getProperty('DISCORD_REACTION_HOURS')||24);
       if(!Number.isInteger(reactionHours)||reactionHours<1||reactionHours>168)throw Error('INVALID_REACTION_DURATION');
-      const out=core.payload(item,source.text,{hours,multiselect,linkRuns:source.linkRuns,guildId:c.guildId});
+      let out;try{out=core.payload(item,source.text,{hours,multiselect,linkRuns:source.linkRuns,guildId:c.guildId});}catch(e){if(e?.message==='INVALID_LINK_RUN')throw e;throw Error('PAYLOAD_INVALID');}
       let image=null,imageHash='';
       if(out.imageId){
-        const f=DriveApp.getFileById(out.imageId),type=f.getMimeType(),ext={'image/png':'png','image/jpeg':'jpg','image/gif':'gif','image/webp':'webp'}[type];
-        if(!ext||f.getSize()<=0||f.getSize()>8*1024*1024)throw Error('IMAGE_TYPE_OR_SIZE');
-        image=f.getBlob().setName('attachment.'+ext);
-        const bytes=image.getBytes();if(bytes.length===0||bytes.length>8*1024*1024||image.getContentType()!==type)throw Error('INVALID_IMAGE');
-        const sig=bytes.slice(0,12).map(x=>(x+256)%256);
-        const valid=type==='image/png'?sig.slice(0,8).join(',')==='137,80,78,71,13,10,26,10':type==='image/jpeg'?sig[0]===255&&sig[1]===216&&sig[2]===255:type==='image/gif'?['GIF87a','GIF89a'].includes(String.fromCharCode.apply(null,sig.slice(0,6))):String.fromCharCode.apply(null,sig.slice(0,4))==='RIFF'&&String.fromCharCode.apply(null,sig.slice(8,12))==='WEBP';
-        if(!valid)throw Error('IMAGE_SIGNATURE_INVALID');
-        imageHash=discordDeliveryHash_(bytes);
+        let file;try{file=DriveApp.getFileById(out.imageId);}catch(e){throw Error('IMAGE_READ_FAILED');}
+        const attachment=DiscordAttachmentPrepare_(file);
+        image=attachment.blob;
+        imageHash=discordDeliveryHash_(attachment.bytes);
       }
       return {message:out.message,poll:out.poll,image,reactions:out.reactions,reactionHours,digest:discordDeliveryHash_(JSON.stringify([out.message,out.poll,imageHash,out.reactions]))};
     },
