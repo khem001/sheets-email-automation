@@ -43,7 +43,10 @@ function DiscordCalendarReader_(core, deps) {
           header=true;return;
         }
         if(!v.slice(0,7).some(has)&&!v.slice(7,12).some(has))return;
-        const enabled=checkbox(v[12])===true, validCheckbox=typeof checkbox(v[12])==='boolean'&&v[12]?.dataValidation?.condition?.type==='BOOLEAN'&&!(v[12].dataValidation.condition.values||[]).length;
+        const table=(selected.tables||[]).find(t=>{const g=t.range||{};return row-1>(g.startRowIndex||0)&&row-1<g.endRowIndex&&12>=(g.startColumnIndex||0)&&12<g.endColumnIndex;});
+        const typedColumn=table?.columnProperties?.find(c=>(c.columnIndex||0)===12-(table.range.startColumnIndex||0));
+        const checkboxKind=table?(typedColumn?.columnType==='BOOLEAN'?'TABLE_BOOLEAN':'TABLE_INVALID'):'CELL';
+        const enabled=checkbox(v[12])===true, validCheckbox=typeof checkbox(v[12])==='boolean'&&(checkboxKind==='TABLE_BOOLEAN'||checkboxKind==='CELL'&&v[12]?.dataValidation?.condition?.type==='BOOLEAN'&&!(v[12].dataValidation.condition.values||[]).length);
         let when=null,docId=null;
         try{
           docId=cellLink(v[5],'doc');ids.set(docId,(ids.get(docId)||0)+1);
@@ -55,7 +58,7 @@ function DiscordCalendarReader_(core, deps) {
           if(!validCheckbox)sourceError='CHECKBOX_REQUIRED';
           const status=String(val(v[7])).trim();
           const deliveryEvidence=!!(status&&!['PENDING','รอส่ง','ยังไม่ส่ง','CANCELLED','ปิดใช้งาน'].includes(status))||[v[8],v[9],v[10]].some(has);
-          const item={key:workbook+'|'+docId,row,sheetId:selected.sheetId,tab,when,channel,format,title,docId,imageId,enabled:validCheckbox&&enabled,sourceError,deliveryEvidence,existingMessage:String(val(v[9])).trim(),table:true};
+          const item={key:workbook+'|'+docId,row,sheetId:selected.sheetId,tab,when,channel,format,title,docId,imageId,enabled:validCheckbox&&enabled,sourceError,deliveryEvidence,existingMessage:String(val(v[9])).trim(),checkboxKind,table:true};
           if(channel==='ACTIVITY')item.resultTarget={status:'READY',kind:'SBR_TABLE',joiner:'K'+row,joinerOccupied:has(v[10])};
           items.push(item);
           if(sourceError)errors.push({row,code:sourceError,blocking:false});
@@ -166,7 +169,7 @@ function discordCalendarOwner_(){
 function discordCalendarReader_(options={}){
   return DiscordCalendarReader_(CommunityDiscordCore(),{
     scheduleTable:true,
-    tabs:id=>(Sheets.Spreadsheets.get(id,{fields:'sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)))'}).sheets||[]).map(s=>s.properties),
+    tabs:id=>(Sheets.Spreadsheets.get(id,{fields:'sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),tables(range,columnProperties))'}).sheets||[]).map(s=>({...s.properties,tables:s.tables||[]})),
     cells:(id,tab)=>{
       const result=Sheets.Spreadsheets.get(id,{ranges:["'"+tab.replace(/'/g,"''")+"'!A:M"],fields:'sheets(data(startRow,startColumn,rowData(values(formattedValue,effectiveValue,userEnteredValue,hyperlink,chipRuns,textFormatRuns,userEnteredFormat(textFormat(link)),dataValidation)))'});
       if(!result.sheets||result.sheets.length!==1)throw Error('MONTH_READ_FAILED');
@@ -212,7 +215,10 @@ function discordSetPostEnabled(key,enabled){
     if(receipt&&(receipt.messageId||receipt.pollId||['SENT','SENDING','REVIEW_REQUIRED','PARTIAL'].includes(receipt.state)))throw Error('โพสต์นี้มีหลักฐานการส่งแล้วหรืออยู่ระหว่างตรวจสอบ');
     const now=Date.now(),item=discordCalendarReader_().read(id,now,{key}).items.find(i=>i.key===key);
     if(!item||item.deliveryEvidence)throw Error('ไม่พบโพสต์ที่แก้ไขได้');
-    const request={updateCells:{range:{sheetId:item.sheetId,startRowIndex:item.row-1,endRowIndex:item.row,startColumnIndex:12,endColumnIndex:13},rows:[{values:[{userEnteredValue:{boolValue:enabled},dataValidation:{condition:{type:'BOOLEAN'},strict:true,showCustomUi:true}}]}],fields:'userEnteredValue,dataValidation'}};
+    if(item.checkboxKind==='TABLE_INVALID')throw Error('SBR_CHECKBOX_COLUMN_TYPE_REQUIRED');
+    const cell={userEnteredValue:{boolValue:enabled}};
+    if(item.checkboxKind!=='TABLE_BOOLEAN')cell.dataValidation={condition:{type:'BOOLEAN'},strict:true,showCustomUi:true};
+    const request={updateCells:{range:{sheetId:item.sheetId,startRowIndex:item.row-1,endRowIndex:item.row,startColumnIndex:12,endColumnIndex:13},rows:[{values:[cell]}],fields:item.checkboxKind==='TABLE_BOOLEAN'?'userEnteredValue':'userEnteredValue,dataValidation'}};
     Sheets.Spreadsheets.batchUpdate({requests:[request]},id);
     const confirmed=discordCalendarReader_().read(id,now,{key}).items.find(i=>i.key===key);
     if(!confirmed||confirmed.row!==item.row||confirmed.enabled!==enabled||confirmed.deliveryEvidence)throw Error('CHECKBOX_WRITE_REVIEW_REQUIRED');
