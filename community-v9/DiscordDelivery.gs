@@ -1,15 +1,29 @@
-/** Candidate delivery engine. No public send RPC or installed trigger. */
+/** Conservative manual recovery classification. Never infer that an attempted POST failed. */
+function DiscordRecoveryMode_(item,r,now){
+  if(!item||!item.table||!item.enabled||item.sourceError||!Number.isFinite(item.when)||item.when>now)return null;
+  if(item.recurring&&new Date(item.when+25200000).toISOString().slice(0,10)!==new Date(now+25200000).toISOString().slice(0,10))return null;
+  if(!r)return !item.deliveryEvidence&&now>item.when+300000?'MISSED':null;
+  if(r.key!==item.key||r.when!==item.when||r.format!==item.format||r.channelRole&&r.channelRole!==item.channel||r.resultJob||r.recoveryHistory&&(!Array.isArray(r.recoveryHistory)||r.recoveryHistory.length>=10))return null;
+  const attempts=r.attempts||{},zero=k=>attempts[k]===undefined||attempts[k]===0;
+  if(!r.messageId&&!r.pollId&&!item.existingMessage&&Object.values(attempts).every(n=>n===0)&&['REJECTED','EXPIRED'].includes(r.state))return 'RETRY';
+  if(/^\d{15,22}$/.test(r.messageId||'')&&!r.pollId&&r.signature&&attempts.message===1&&zero('poll')&&
+     ['PARTIAL','RETRY_LATER','REVIEW_REQUIRED'].includes(r.state)&&
+     (!r.reason||['DELIVERY_WINDOW_ENDED','REACTION_WINDOW_ENDED','REACTIONS_PAUSED','DISABLED_BEFORE_SEND','REACTION_RETRY','REACTION_RATE_LIMIT','RATE_LIMIT'].includes(r.reason))&&
+     (!item.existingMessage||item.existingMessage==='https://discord.com/channels/'+r.guildId+'/'+r.channelId+'/'+r.messageId))return 'RESUME';
+  return null;
+}
+/** Scheduled and explicit owner-confirmed recovery use the same delivery engine. */
 function DiscordDelivery_(core,d){
   'use strict';
   const snow=x=>typeof x==='string'&&/^\d{15,22}$/.test(x);
   const terminal=['SENT','REVIEW_REQUIRED','REJECTED','EXPIRED'];
-  function dispatch(key){
+  function dispatch(key,recovery){
     return d.lock(()=>{
       const initial=d.config();
       if(initial.sheetId&&!key.startsWith(initial.sheetId+'|'))return {key,state:'DISABLED'};
       let receipt=d.read(key),item=null;
       if(receipt&&receipt.key!==key)throw Error('RECEIPT_KEY_MISMATCH');
-      if(receipt&&terminal.includes(receipt.state))return receipt;
+      if(!recovery&&receipt&&terminal.includes(receipt.state))return receipt;
       const persist=(state,extra={})=>{
         receipt={...(item?{when:item.when,format:item.format,channelRole:item.channel,...(item.recurring?{recurring:true,docId:item.docId,imageId:item.imageId}: {})}:{}),...receipt,...extra,key,state,updatedAt:d.now()};
         if(state==='SENT'&&!receipt.resultJob){
@@ -22,30 +36,48 @@ function DiscordDelivery_(core,d){
         }
         d.write(key,receipt);return receipt;
       };
-      if(receipt&&receipt.state==='SENDING')return persist('REVIEW_REQUIRED',{reason:'UNCERTAIN_PREVIOUS_SEND'});
-      if(receipt&&!['RETRY_LATER','PARTIAL'].includes(receipt.state))throw Error('INVALID_RECEIPT');
+      if(!recovery&&receipt&&receipt.state==='SENDING')return persist('REVIEW_REQUIRED',{reason:'UNCERTAIN_PREVIOUS_SEND'});
+      if(!recovery&&receipt&&!['RETRY_LATER','PARTIAL'].includes(receipt.state))throw Error('INVALID_RECEIPT');
       const now=d.now();
       const config=d.config();
-      if(!config.enabled)return {key,state:'DISABLED'};
+      if(recovery){if(config.enabled||config.manualReady!==true)throw Error('RECOVERY_PAUSE_REQUIRED');config.manual=true;}
+      else if(!config.enabled)return {key,state:'DISABLED'};
       if(!snow(config.guildId)||!snow(config.botId)||!config.token)throw Error('BOT_NOT_CONFIGURED');
       item=d.resolve(key);
-      if(!item||item.key!==key||!item.enabled||item.sourceError||item.deliveryEvidence&&!receipt)return {key,state:'DISABLED_OR_MISSING'};
+      if(!item||item.key!==key||!item.enabled||item.sourceError||item.deliveryEvidence&&!receipt){if(recovery)throw Error('RECOVERY_SOURCE_REQUIRED');return {key,state:'DISABLED_OR_MISSING'};}
       if(!Number.isFinite(item.when))throw Error('INVALID_SCHEDULE');
+      const mode=recovery?DiscordRecoveryMode_(item,receipt,now):null;
+      if(recovery&&(!mode||item.when!==recovery.when))throw Error('RECOVERY_NOT_SAFE');
+      const deadline=(recovery?now:item.when)+300000;
       if(now<item.when)return {key,state:'NOT_DUE',nextAt:item.when};
-      if(now>item.when+300000)return persist(receipt&&receipt.messageId?'REVIEW_REQUIRED':'EXPIRED',{reason:'DELIVERY_WINDOW_ENDED'});
-      if(receipt&&receipt.nextAt>now)return receipt;
+      if(!recovery&&now>deadline)return persist(receipt&&receipt.messageId?'REVIEW_REQUIRED':'EXPIRED',{reason:'DELIVERY_WINDOW_ENDED'});
+      if(receipt&&receipt.nextAt>now){if(recovery)throw Error('RECOVERY_RATE_LIMIT');return receipt;}
       const throttle=d.throttleUntil();
-      if(throttle>now)return {key,state:'THROTTLED',nextAt:throttle};
+      if(throttle>now){if(recovery)throw Error('RECOVERY_RATE_LIMIT');return {key,state:'THROTTLED',nextAt:throttle};}
       const channelId=config.channels[item.channel];
       if(!snow(channelId))throw Error('ROOM_NOT_CONFIGURED');
       let prepared;
       try{
         prepared=d.prepare(item,config);
         if(!prepared||!prepared.message||!prepared.digest||((item.format===2)!==!!prepared.poll)||((item.format!==3)!==!!prepared.image))throw Error('INVALID_PAYLOAD');
-      }catch(e){return persist(receipt&&receipt.messageId?'REVIEW_REQUIRED':'REJECTED',{reason:DiscordSourceReason_(e)});}
+      }catch(e){if(recovery)throw Error(DiscordSourceReason_(e));return persist(receipt&&receipt.messageId?'REVIEW_REQUIRED':'REJECTED',{reason:DiscordSourceReason_(e)});}
       const signature=d.hash(JSON.stringify([key,item.when,item.format,channelId,config.guildId,config.botId,prepared.digest]));
-      if(receipt&&receipt.signature!==signature)return persist('REVIEW_REQUIRED',{reason:'SOURCE_OR_DESTINATION_CHANGED'});
+      if(receipt&&(!recovery||receipt.signature)&&receipt.signature!==signature){if(recovery)throw Error('RECOVERY_SOURCE_OR_DESTINATION_CHANGED');return persist('REVIEW_REQUIRED',{reason:'SOURCE_OR_DESTINATION_CHANGED'});}
+      if(recovery){
+        if(mode==='RESUME'&&(receipt.channelId!==channelId||receipt.guildId!==config.guildId||receipt.resultSpec?.reactionHours!==undefined&&receipt.resultSpec.reactionHours!==prepared.reactionHours))throw Error('RECOVERY_SOURCE_OR_DESTINATION_CHANGED');
+        const token=d.hash(JSON.stringify([key,item.when,item.row,item.sheetId,item.title,item.docId,item.imageId,signature,prepared.reactionHours,receipt,mode]));
+        if(recovery.preview===true)return {mode,token,title:item.title,when:item.when,channel:item.channel,channelId,guildId:config.guildId,content:prepared.message.content,poll:prepared.poll?.poll||null,reactions:prepared.reactions||[],done:receipt?.reactionsDone||[],messageId:receipt?.messageId||null,imageId:item.imageId||null,imagePreview:prepared.image&&d.previewImage?d.previewImage(prepared.image):null};
+        if(recovery.confirmed!==true||recovery.token!==token)throw Error('RECOVERY_PREVIEW_CHANGED');
+        if(!d.enabled(key,config))throw Error('RECOVERY_SOURCE_CHANGED');
+        if(mode==='RESUME'&&(!d.verifyMain||!d.verifyMain(config,receipt,prepared)))throw Error('RECOVERY_MESSAGE_NOT_VERIFIED');
+        const previous=receipt||{},audit={at:now,mode,previousState:previous.state||'PENDING',previousReason:previous.reason||null,previousUpdatedAt:previous.updatedAt||null,attempts:previous.attempts||{},messageId:previous.messageId||null,pollId:previous.pollId||null};
+        const history=[...(previous.recoveryHistory||[]),audit];
+        if(mode==='RESUME')receipt={...previous,recoveryHistory:history};
+        else receipt=null;
+        recovery.audit=history;
+      }
       if(!receipt)receipt={key,signature,channelId,guildId:config.guildId,when:item.when,format:item.format,channelRole:item.channel,attempts:{message:0,poll:0},resultSpec:item.channel==='ACTIVITY'&&Array.isArray(prepared.reactions)?{version:1,emojis:prepared.reactions.slice(),poll:!!prepared.poll,hours:prepared.poll?prepared.poll.poll?.duration:(prepared.reactionHours??24),reactionHours:prepared.reactionHours??24,botId:config.botId,guildId:config.guildId}:null};
+      if(recovery){receipt.recoveryHistory=recovery.audit;if(mode!=='RESUME')receipt.manualMessageAt=now;}
       if(receipt.channelId!==channelId||!receipt.attempts||typeof receipt.attempts!=='object')throw Error('INVALID_RECEIPT');
       let channel;
       try{channel=d.channel(config,channelId);}catch(e){
@@ -54,7 +86,7 @@ function DiscordDelivery_(core,d){
         if(e.status===429&&typeof e.retryAfter==='number'&&Number.isFinite(e.retryAfter)&&e.retryAfter>0&&e.retryAfter<=86400){
           const nextAt=d.now()+Math.max(1000,Math.ceil(e.retryAfter*1000));d.setThrottle(nextAt);
           const preflightAttempts=(receipt.preflightAttempts||0)+1;
-          return persist(preflightAttempts>=3||nextAt>item.when+300000?(receipt.messageId?'REVIEW_REQUIRED':'EXPIRED'):'RETRY_LATER',{reason:'PREFLIGHT_RATE_LIMIT',nextAt,preflightAttempts});
+          return persist(preflightAttempts>=3||nextAt>deadline?(receipt.messageId?'REVIEW_REQUIRED':'EXPIRED'):'RETRY_LATER',{reason:'PREFLIGHT_RATE_LIMIT',nextAt,preflightAttempts});
         }
         return persist('REVIEW_REQUIRED',{reason:'PREFLIGHT_FAILED'});
       }
@@ -70,7 +102,7 @@ function DiscordDelivery_(core,d){
           for(const emoji of reactions){
             if(done.includes(emoji))continue;
             if(!d.enabled(key,config))return persist('PARTIAL',{reason:'REACTIONS_PAUSED'});
-            if(d.now()>item.when+300000)return persist('REVIEW_REQUIRED',{reason:'REACTION_WINDOW_ENDED'});
+            if(d.now()>deadline)return persist('REVIEW_REQUIRED',{reason:'REACTION_WINDOW_ENDED'});
             if(d.throttleUntil()>d.now())return persist('RETRY_LATER',{nextAt:d.throttleUntil(),reason:'RATE_LIMIT'});
             const attempts={...receipt.attempts},k='reaction:'+emoji;
             attempts[k]=(attempts[k]||0)+1;
@@ -87,11 +119,11 @@ function DiscordDelivery_(core,d){
               const sec=response.retryAfter;
               if(typeof sec!=='number'||!Number.isFinite(sec)||sec<=0||sec>86400)return persist('REVIEW_REQUIRED',{reason:'INVALID_RATE_LIMIT_RESPONSE'});
               const nextAt=d.now()+Math.max(1000,Math.ceil(sec*1000));d.setThrottle(nextAt);
-              return persist(nextAt>item.when+300000||attempts[k]>=3?'REVIEW_REQUIRED':'RETRY_LATER',{reason:'REACTION_RATE_LIMIT',nextAt});
+              return persist(nextAt>deadline||attempts[k]>=3?'REVIEW_REQUIRED':'RETRY_LATER',{reason:'REACTION_RATE_LIMIT',nextAt});
             }
             if(response?.status>=500&&attempts[k]<3){
               const nextAt=d.now()+2000;
-              return persist(nextAt>item.when+300000?'REVIEW_REQUIRED':'RETRY_LATER',{reason:'REACTION_RETRY',nextAt});
+              return persist(nextAt>deadline?'REVIEW_REQUIRED':'RETRY_LATER',{reason:'REACTION_RETRY',nextAt});
             }
             return persist('REVIEW_REQUIRED',{reason:'REACTION_HTTP_'+(Number.isInteger(response?.status)?response.status:0)});
           }
@@ -100,7 +132,7 @@ function DiscordDelivery_(core,d){
         const field=phase==='message'?'messageId':'pollId';
         if(receipt[field]){if(!snow(receipt[field]))throw Error('INVALID_MESSAGE_ID');continue;}
         if(!d.enabled(key,config))return {key,state:'DISABLED',messageId:receipt.messageId||null};
-        if(d.now()>item.when+300000)return persist(receipt.messageId?'REVIEW_REQUIRED':'EXPIRED',{reason:'DELIVERY_WINDOW_ENDED'});
+        if(d.now()>deadline)return persist(receipt.messageId?'REVIEW_REQUIRED':'EXPIRED',{reason:'DELIVERY_WINDOW_ENDED'});
         if(d.throttleUntil()>d.now())return persist('RETRY_LATER',{nextAt:d.throttleUntil(),reason:'RATE_LIMIT'});
         const attempts={...receipt.attempts,[phase]:(receipt.attempts[phase]||0)+1};
         if(attempts[phase]>3)return persist('REVIEW_REQUIRED',{reason:'RETRY_LIMIT'});
@@ -124,7 +156,7 @@ function DiscordDelivery_(core,d){
           if(typeof sec!=='number'||!Number.isFinite(sec)||sec<=0||sec>86400)return persist('REVIEW_REQUIRED',{reason:'INVALID_RATE_LIMIT_RESPONSE'});
           const nextAt=d.now()+Math.max(1000,Math.ceil(sec*1000));
           d.setThrottle(nextAt);
-          if(nextAt>item.when+300000||attempts[phase]>=3)return persist(receipt.messageId?'REVIEW_REQUIRED':'EXPIRED',{reason:'RATE_LIMIT_WINDOW',nextAt});
+          if(nextAt>deadline||attempts[phase]>=3)return persist(receipt.messageId?'REVIEW_REQUIRED':'EXPIRED',{reason:'RATE_LIMIT_WINDOW',nextAt});
           return persist('RETRY_LATER',{reason:'RATE_LIMIT',nextAt});
         }
         if(s===401)d.pause();
@@ -173,12 +205,14 @@ function DiscordSourceReason_(e){
 function discordDeliveryService_(){
   const p=PropertiesService.getScriptProperties(),core=CommunityDiscordCore(),history=discordHistoryStore_(p);
   function config(){
-    return {enabled:p.getProperty('DISCORD_ENABLED')==='true'&&p.getProperty('DISCORD_SOURCE_LAYOUT')==='SBR_TABLE_V1'&&p.getProperty('DISCORD_HISTORY_SHEET_ID')===p.getProperty('DISCORD_SHEET_ID'),token:p.getProperty('DISCORD_BOT_TOKEN'),botId:p.getProperty('DISCORD_BOT_ID'),guildId:p.getProperty('DISCORD_GUILD_ID'),channels:JSON.parse(p.getProperty('DISCORD_CHANNEL_MAP')||'{}'),sheetId:p.getProperty('DISCORD_SHEET_ID')};
+    const ready=!!p.getProperty('DISCORD_SHEET_ID')&&p.getProperty('DISCORD_SOURCE_LAYOUT')==='SBR_TABLE_V1'&&p.getProperty('DISCORD_HISTORY_SHEET_ID')===p.getProperty('DISCORD_SHEET_ID');
+    return {enabled:ready&&p.getProperty('DISCORD_ENABLED')==='true',manualReady:ready&&p.getProperty('DISCORD_ENABLED')==='false',token:p.getProperty('DISCORD_BOT_TOKEN'),botId:p.getProperty('DISCORD_BOT_ID'),guildId:p.getProperty('DISCORD_GUILD_ID'),channels:JSON.parse(p.getProperty('DISCORD_CHANNEL_MAP')||'{}'),sheetId:p.getProperty('DISCORD_SHEET_ID')};
   }
   function call(c,path,method,payload,image){
     const regular=/^\/channels\/\d{15,22}(\/messages)?$/.test(path);
     const reaction=method==='put'&&/^\/channels\/\d{15,22}\/messages\/\d{15,22}\/reactions\/(?:%[0-9A-F]{2}|[0-9*])+\/@me$/i.test(path);
-    if(!regular&&!reaction)throw Error('INVALID_PATH');
+    const readMessage=method==='get'&&/^\/channels\/\d{15,22}\/messages\/\d{15,22}$/.test(path);
+    if(!regular&&!reaction&&!readMessage)throw Error('INVALID_PATH');
     const opts={method,headers:{Authorization:'Bot '+c.token},muteHttpExceptions:true,followRedirects:false,validateHttpsCertificates:true};
     if(payload){
       if(image){opts.payload={payload_json:JSON.stringify({...payload,attachments:[{id:0,filename:image.getName()}]}),'files[0]':image};}
@@ -199,7 +233,7 @@ function discordDeliveryService_(){
     now:()=>Date.now(),
     config,
     enabled:(key,c)=>{
-      if(p.getProperty('DISCORD_ENABLED')!=='true'||p.getProperty('DISCORD_BOT_ID')!==c.botId||p.getProperty('DISCORD_GUILD_ID')!==c.guildId||p.getProperty('DISCORD_SHEET_ID')!==c.sheetId||p.getProperty('DISCORD_HISTORY_SHEET_ID')!==c.sheetId||!resolved)return false;
+      if(p.getProperty('DISCORD_ENABLED')!==(c.manual?'false':'true')||p.getProperty('DISCORD_BOT_ID')!==c.botId||p.getProperty('DISCORD_BOT_TOKEN')!==c.token||p.getProperty('DISCORD_GUILD_ID')!==c.guildId||p.getProperty('DISCORD_SHEET_ID')!==c.sheetId||p.getProperty('DISCORD_HISTORY_SHEET_ID')!==c.sheetId||!resolved||JSON.parse(p.getProperty('DISCORD_CHANNEL_MAP')||'{}')[resolved.channel]!==c.channels[resolved.channel])return false;
       const latest=discordCalendarReader_().read(c.sheetId,resolved.when,{key}).items.find(i=>i.key===key);
       return !!(latest&&latest.enabled&&!latest.sourceError&&latest.when===resolved.when&&latest.channel===resolved.channel&&latest.format===resolved.format&&latest.imageId===resolved.imageId&&latest.docId===resolved.docId);
     },
@@ -211,6 +245,8 @@ function discordDeliveryService_(){
     pause:()=>p.setProperty('DISCORD_ENABLED','false'),
     hash:discordDeliveryHash_,
     channel:(c,id)=>call(c,'/channels/'+id,'get'),
+    verifyMain:(c,r,prepared)=>{const msg=call(c,'/channels/'+r.channelId+'/messages/'+r.messageId,'get');return msg.id===r.messageId&&msg.channel_id===r.channelId&&msg.author?.id===c.botId&&msg.content===prepared.message.content&&(!prepared.image||msg.attachments?.length===1);},
+    previewImage:blob=>{const bytes=blob.getBytes();return bytes.length<=1024*1024?'data:'+blob.getContentType()+';base64,'+Utilities.base64Encode(bytes):null;},
     prepare:(item,c)=>{
       let body;try{body=DocumentApp.openById(item.docId).getBody();}catch(e){throw Error('DOC_READ_FAILED');}
       let source;try{source=discordReadDocLinks_(body);}catch(e){if(e?.message==='DOC_LINK_OFFSET_MISMATCH')throw e;throw Error('DOC_READ_FAILED');}
@@ -233,6 +269,15 @@ function discordDeliveryService_(){
 }
 // Private entry only; never expose as a browser RPC or install a trigger until integration review.
 function discordDispatchDue_(key){return discordDeliveryService_().dispatch(key);}
+function communityDiscordRecoveryPreview(key,when){
+  discordCalendarOwner_();if(typeof key!=='string'||key.length>400||!Number.isSafeInteger(when))throw Error('RECOVERY_INVALID_REQUEST');
+  return discordDeliveryService_().dispatch(key,{preview:true,when});
+}
+function communityDiscordRecoveryConfirm(key,when,token,confirmed){
+  discordCalendarOwner_();if(typeof key!=='string'||key.length>400||!Number.isSafeInteger(when)||typeof token!=='string'||!(/^[a-f0-9]{64}$/).test(token)||confirmed!==true)throw Error('RECOVERY_INVALID_REQUEST');
+  const r=discordDeliveryService_().dispatch(key,{when,token,confirmed:true});
+  return {state:r.state,reason:r.reason||null,messageId:r.messageId||null,pollId:r.pollId||null};
+}
 
 
 /** Read hyperlink runs without modifying the source Google Doc. */
@@ -274,7 +319,8 @@ function DiscordActivityResultReader_(d){
     }
     verify(main,receipt.messageId);
     const posted=Date.parse(main.timestamp);
-    if(!Number.isFinite(posted)||posted<receipt.when-1000||posted>receipt.when+300000)throw Error('RESULT_MESSAGE_TIME_MISMATCH');
+    const originalWindow=receipt.manualMessageAt??receipt.when;
+    if(!Number.isFinite(posted)||!Number.isFinite(originalWindow)||posted<originalWindow-1000||posted>originalWindow+300000)throw Error('RESULT_MESSAGE_TIME_MISMATCH');
     let pollMsg=null,poll=null;
     if(spec.poll){
       pollMsg=d.message(receipt.channelId,receipt.pollId);verify(pollMsg,receipt.pollId);

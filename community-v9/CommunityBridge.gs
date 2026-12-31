@@ -53,8 +53,9 @@ function CommunityDiscordReadModel_(d){
       if(!get(p,'DISCORD_SHEET_ID'))return {connected:false,items:[],errors:[]};
       const data=d.calendar(force===true);
       return {connected:true,tab:data.tab,errors:data.errors,items:data.items.map(i=>{
-        const r=receipt(p[d.receiptKey(i.key)]);
-        return {key:i.key,when:i.when,channel:i.channel,format:i.format,title:i.title,enabled:i.enabled,state:r?r.state:i.deliveryEvidence||i.sourceError?'REVIEW_REQUIRED':i.table&&!i.enabled?'CANCELLED':'PENDING',locked:!!(r&&(r.messageId||r.pollId||['SENT','SENDING','PARTIAL','REVIEW_REQUIRED','REJECTED','EXPIRED'].includes(r.state))||!r&&i.deliveryEvidence),sourceError:i.sourceError||null,recurring:i.recurring===true,resultTarget:i.channel==='ACTIVITY'&&i.resultTarget?i.resultTarget:null,resultJob:i.channel==='ACTIVITY'&&r?r.resultJob:null};
+        const raw=parse(p[d.receiptKey(i.key)]),r=receipt(p[d.receiptKey(i.key)]);
+        const recovery=typeof DiscordRecoveryMode_==='function'?DiscordRecoveryMode_(i,r?raw:null,Date.now()):null;
+        return {recovery,reason:r?.reason||null,messageUrl:r?.messageId&&isId(raw.guildId)&&r.channelId?'https://discord.com/channels/'+raw.guildId+'/'+r.channelId+'/'+r.messageId:null,sheetId:get(p,'DISCORD_SHEET_ID'),key:i.key,when:i.when,channel:i.channel,format:i.format,title:i.title,enabled:i.enabled,state:r?r.state:i.deliveryEvidence||i.sourceError?'REVIEW_REQUIRED':i.table&&!i.enabled?'CANCELLED':'PENDING',locked:!!(r&&(r.messageId||r.pollId||['SENT','SENDING','PARTIAL','REVIEW_REQUIRED','REJECTED','EXPIRED'].includes(r.state))||!r&&i.deliveryEvidence),sourceError:i.sourceError||null,recurring:i.recurring===true,resultTarget:i.channel==='ACTIVITY'&&i.resultTarget?i.resultTarget:null,resultJob:i.channel==='ACTIVITY'&&r?r.resultJob:null};
       })};
     }
     throw Error('UNKNOWN_VIEW');
