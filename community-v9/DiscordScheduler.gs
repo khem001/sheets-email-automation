@@ -115,14 +115,15 @@ function discordSchedulerWakeV9_(e){
     if(p.getProperty('DISCORD_ENABLED')!=='true'){timer.reconcile(null);return false;}
     // Install a bounded crash-recovery wake before executing work, not a recurring idle poll.
     timer.reconcile(Date.now()+360000);
-    return true;
+    return p.getProperty('DISCORD_SHEET_ID');
   });
   if(!claimed)return;
   try{
+    if(p.getProperty('DISCORD_SHEET_ID')!==claimed)return;
     const now=Date.now(),s=discordSchedulerSnapshot_(p,now);
     const plan=DiscordSchedulePlan_(s.data.items,s.receipts,now,true,Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0),s.prepared,s.resultJobs);
     for(const a of plan.actions){
-      if(p.getProperty('DISCORD_ENABLED')!=='true')break;
+      if(p.getProperty('DISCORD_ENABLED')!=='true'||p.getProperty('DISCORD_SHEET_ID')!==claimed)break;
       if(Date.now()-now>180000)break;
       if(a.action==='PREPARE'){
         const i=s.data.items.find(x=>x.key===a.key);
@@ -135,10 +136,10 @@ function discordSchedulerWakeV9_(e){
         if(result&&result.state==='BUSY')return; // retain recovery wake; avoid tight retries.
       }
     }
-    discordSchedulerReplanV9_();
+    if(p.getProperty('DISCORD_SHEET_ID')===claimed)discordSchedulerReplanV9_();
   }catch(e){
     // Fail closed: do not retry indefinitely on an invalid calendar/configuration.
-    discordSchedulerLock_(()=>{p.setProperty('DISCORD_SCHEDULER_ERROR','SCHEDULER_REVIEW_REQUIRED');p.setProperty('DISCORD_ENABLED','false');discordSchedulerTimer_().reconcile(null);});
+    discordSchedulerLock_(()=>{if(p.getProperty('DISCORD_SHEET_ID')!==claimed)return;p.setProperty('DISCORD_SCHEDULER_ERROR','SCHEDULER_REVIEW_REQUIRED');p.setProperty('DISCORD_ENABLED','false');discordSchedulerTimer_().reconcile(null);});
   }
 }
 

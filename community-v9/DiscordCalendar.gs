@@ -238,13 +238,18 @@ function discordSetCalendarSource(id){
     const p=PropertiesService.getScriptProperties();
     if(p.getProperty('DISCORD_ENABLED')==='true')throw Error('หยุดโพสต์ก่อนเปลี่ยนแหล่งข้อมูล');
     const prior=p.getProperty('DISCORD_SHEET_ID'),historyId=p.getProperty('DISCORD_HISTORY_SHEET_ID');
-    if(historyId&&historyId!==id)throw Error('HISTORY_MIGRATION_REQUIRED');
+    if(prior!==historyId&&(prior||historyId))throw Error('HISTORY_MIGRATION_REQUIRED');
     if(prior&&prior!==id&&Object.keys(p.getProperties()).some(k=>k.startsWith('DC_RECEIPT_')))throw Error('RECEIPT_MIGRATION_REQUIRED');
     if(registeredTabs_(p.getProperties()).some(t=>t.id===id))throw Error('DISCORD_EMAIL_SOURCE_CONFLICT');
     const book=discordHistoryPrivateBook_(id);
     const result=discordCalendarReader_().read(id,Date.now());
-    const proof=discordHistoryConnectTable_(p,id,book);
-    p.setProperties({DISCORD_SHEET_ID:id,DISCORD_HISTORY_SHEET_ID:id,DISCORD_HISTORY_PROOF_V1:proof,DISCORD_SOURCE_LAYOUT:'SBR_TABLE_V1',DISCORD_ENABLED:'false'},false);
+    const changes=DiscordHistorySourceChange_(p,id,{
+      hash:discordDeliveryHash_,
+      verify:(source,proof)=>discordHistoryVerifyBook_(source,proof),
+      initialize:()=>discordHistoryConnectTable_(p,id,book),
+      clearTimers:discordAutomationClearTimers_
+    });
+    p.setProperties({...changes,DISCORD_SHEET_ID:id,DISCORD_HISTORY_SHEET_ID:id,DISCORD_SOURCE_LAYOUT:'SBR_TABLE_V1',DISCORD_ENABLED:'false'},false);
     return result;
   });
   discordAutomationCleanupIfOff_();return data;

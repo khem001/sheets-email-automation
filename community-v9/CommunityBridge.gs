@@ -197,6 +197,7 @@ function discordHistoryStore_(p){
   if(!id)return {read:key=>JSON.parse(legacy(discordDeliveryReceiptKey_(key))||'null'),write:(key,r)=>p.setProperty(discordDeliveryReceiptKey_(key),JSON.stringify(r)),snapshot:()=>p.getProperties()};
   let ledger;
   function get(){
+    if(p.getProperty('DISCORD_HISTORY_SHEET_ID')!==id)throw Error('HISTORY_SOURCE_CHANGED');
     if(ledger)return ledger;
     const book=discordHistoryPrivateBook_(id),tabs=discordHistoryTabs_(book,false),history=tabs['Discord History'];
     ledger=DiscordHistoryLedger_({
@@ -235,13 +236,49 @@ function discordHistoryStore_(p){
     });
     return ledger;
   }
-  return {read:key=>get().read(key),write:(key,r)=>get().write(key,r),snapshot:()=>get().snapshot(p.getProperties())};
+  const scoped=key=>typeof key==='string'&&key.startsWith(id+'|');
+  return {read:key=>scoped(key)?get().read(key):null,write:(key,r)=>{if(!scoped(key)||r.key!==key)throw Error('HISTORY_SOURCE_CHANGED');return get().write(key,r);},snapshot:()=>get().snapshot(p.getProperties())};
 }
-/** Connection shares the same workbook. Refuse unknown receipts, never reset a proof. */
+/** Verify an inactive workbook using its archived proof, without touching its receipts. */
+function discordHistoryVerifyBook_(id,proof){
+  const book=discordHistoryPrivateBook_(id),tabs=discordHistoryTabs_(book,false),h=tabs['Discord History'],n=h.getLastRow()-1;
+  if(n<0||n>10000)throw Error('HISTORY_CAPACITY_REVIEW');
+  const ledger=DiscordHistoryLedger_({rows:()=>n?h.getRange(2,1,n,2).getValues():[],hash:discordDeliveryHash_,keyOf:discordDeliveryReceiptKey_,proof:()=>proof,legacy:()=>null});
+  const snapshot=ledger.snapshot({});
+  if(Object.values(snapshot).some(raw=>!JSON.parse(raw).key.startsWith(id+'|')))throw Error('HISTORY_SOURCE_CHANGED');
+  return snapshot;
+}
+/** Prepare one atomic property update. Each workbook retains its own proof and receipts. */
+function DiscordHistorySourceChange_(p,id,d){
+  if(p.getProperty('DISCORD_ENABLED')==='true')throw Error('HISTORY_PAUSE_REQUIRED');
+  const prior=p.getProperty('DISCORD_HISTORY_SHEET_ID'),active=p.getProperty('DISCORD_HISTORY_PROOF_V1');
+  const archive=k=>'DISCORD_HISTORY_ARCHIVE_'+d.hash(k);
+  const changes={};
+  if(prior){
+    if(!/^[a-f0-9]{64}$/.test(active||''))throw Error('HISTORY_INTEGRITY_REVIEW');
+    const snapshot=d.verify(prior,active);
+    if(prior===id)return {DISCORD_HISTORY_PROOF_V1:active};
+    if(Object.values(snapshot).some(raw=>{const r=JSON.parse(raw);return ['SENDING','PARTIAL','RETRY_LATER'].includes(r.state)||r.resultJob?.state==='READING';}))throw Error('HISTORY_PENDING_REVIEW');
+    changes[archive(prior)]=active;
+  }
+  const saved=p.getProperty(archive(id));
+  if(saved){
+    if(!/^[a-f0-9]{64}$/.test(saved))throw Error('HISTORY_INTEGRITY_REVIEW');
+    d.verify(id,saved);
+  }
+  const proof=saved||d.initialize();
+  if(!/^[a-f0-9]{64}$/.test(proof||''))throw Error('HISTORY_INTEGRITY_REVIEW');
+  if(prior){
+    d.clearTimers();
+    // Never carry the selected destination into another workbook.
+    changes.DISCORD_GUILD_ID='';
+    changes.DISCORD_CHANNEL_MAP='{}';
+  }
+  changes.DISCORD_HISTORY_PROOF_V1=proof;
+  return changes;
+}
+/** First connection only: refuse unknown receipts, never reset a proof. */
 function discordHistoryConnectTable_(p,id,book){
-  const prior=p.getProperty('DISCORD_HISTORY_SHEET_ID');
-  if(prior&&prior!==id)throw Error('HISTORY_MIGRATION_REQUIRED');
-  if(prior){discordHistoryStore_(p).snapshot();return p.getProperty('DISCORD_HISTORY_PROOF_V1');}
   for(const [name,header] of Object.entries(discordHistoryHeaders_())){
     const t=book.getSheetByName(name);
     if(t&&(t.getLastRow()>1||JSON.stringify(t.getRange(1,1,1,header.length).getValues()[0])!==JSON.stringify(header)))throw Error('HISTORY_SCHEMA_REVIEW');

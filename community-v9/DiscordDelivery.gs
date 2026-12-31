@@ -5,6 +5,8 @@ function DiscordDelivery_(core,d){
   const terminal=['SENT','REVIEW_REQUIRED','REJECTED','EXPIRED'];
   function dispatch(key){
     return d.lock(()=>{
+      const initial=d.config();
+      if(initial.sheetId&&!key.startsWith(initial.sheetId+'|'))return {key,state:'DISABLED'};
       let receipt=d.read(key),item=null;
       if(receipt&&receipt.key!==key)throw Error('RECEIPT_KEY_MISMATCH');
       if(receipt&&terminal.includes(receipt.state))return receipt;
