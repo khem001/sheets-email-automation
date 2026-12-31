@@ -215,6 +215,9 @@ function discordCalendarOwner_(){
  * Keep OAuth on Google's fixed API origin. No relay, no writes, no secret in diagnostics. */
 function DiscordSheetsRead_(id,fields,ranges,stage,fetcher,token){
   if(typeof id!=='string'||!/^[A-Za-z0-9_-]{10,180}$/.test(id)||!['TABLE_METADATA','SCHEDULE_CELLS','WELCOME_CELLS','RECEIPT_READBACK'].includes(stage))throw Error('SBR_SHEETS_READ_INVALID');
+  let depth=0;
+  for(const ch of fields){if(ch==='(')depth++;else if(ch===')'&&--depth<0)throw Error('SBR_SHEETS_'+stage+'_FIELD_MASK_INVALID');}
+  if(!fields||depth!==0)throw Error('SBR_SHEETS_'+stage+'_FIELD_MASK_INVALID');
   const url='https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(id)+'?fields='+encodeURIComponent(fields)+(ranges||[]).map(r=>'&ranges='+encodeURIComponent(r)).join('');
   let response;try{response=fetcher(url,{method:'get',headers:{Authorization:'Bearer '+token},muteHttpExceptions:true,followRedirects:false,validateHttpsCertificates:true});}catch(_){throw Error('SBR_SHEETS_'+stage+'_NETWORK');}
   const status=response.getResponseCode();
@@ -236,7 +239,7 @@ function discordCalendarReader_(options={}){
     scheduleTable:true,
     tabs:id=>(discordSheetsRead_(id,'sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),tables(range,columnProperties(columnIndex,columnType)))',[],'TABLE_METADATA').sheets||[]).map(s=>({...s.properties,tables:s.tables||[]})),
     cells:(id,tab)=>{
-      const result=discordSheetsRead_(id,'sheets(data(startRow,startColumn,rowData(values(formattedValue,effectiveValue,userEnteredValue,hyperlink,chipRuns,textFormatRuns,userEnteredFormat(textFormat(link)),dataValidation)))',["'"+tab.replace(/'/g,"''")+"'!"+(tab==='Welcome'?'A:I':'A:M')],tab==='Welcome'?'WELCOME_CELLS':'SCHEDULE_CELLS');
+      const result=discordSheetsRead_(id,'sheets(data(startRow,startColumn,rowData(values(formattedValue,effectiveValue,userEnteredValue,hyperlink,chipRuns,textFormatRuns,userEnteredFormat(textFormat(link)),dataValidation))))',["'"+tab.replace(/'/g,"''")+"'!"+(tab==='Welcome'?'A:I':'A:M')],tab==='Welcome'?'WELCOME_CELLS':'SCHEDULE_CELLS');
       if(!result.sheets||result.sheets.length!==1)throw Error('MONTH_READ_FAILED');
       return result.sheets[0].data||[];
     }

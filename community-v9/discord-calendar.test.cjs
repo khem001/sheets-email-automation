@@ -139,4 +139,17 @@ test('multiple Welcome rows never produce schedule',()=>{extraWelcome=[{values:[
 const restRead=vm.runInContext('DiscordSheetsRead_',context);
 test('Sheets REST reads fixed Google origin, encoded ranges, preserves chips and table metadata',()=>{let seen;const body={sheets:[{tables:[{columnProperties:[{columnIndex:7,columnType:'BOOLEAN'}]}],data:[{rowData:[{values:[chip(docUrl(doc))]}]}]}]};const out=restRead(workbook,'sheets(data(rowData(values(chipRuns))) ,tables(range,columnProperties))',["'Dec 2026'!A:M"],'SCHEDULE_CELLS',(url,opts)=>{seen={url,opts};return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(body)};},'fixture-oauth');const u=new URL(seen.url);assert.equal(u.origin,'https://sheets.googleapis.com');assert.equal(u.searchParams.get('ranges'),"'Dec 2026'!A:M");assert.equal(seen.opts.headers.Authorization,'Bearer fixture-oauth');assert.equal(seen.opts.followRedirects,false);assert.deepEqual(JSON.parse(JSON.stringify(out)),body);});
 test('Sheets REST errors identify stage without exposing upstream text or OAuth',()=>{for(const [msg,suffix] of [['Invalid field selection secret','_FIELD_MASK'],['Unable to parse range secret','_RANGE']])assert.throws(()=>restRead(workbook,'sheets',[],'TABLE_METADATA',()=>({getResponseCode:()=>400,getContentText:()=>JSON.stringify({error:{status:'INVALID_ARGUMENT',message:msg}})}),'fixture-oauth'),e=>e.message==='SBR_SHEETS_TABLE_METADATA_HTTP_400_INVALID_ARGUMENT'+suffix&&!e.message.includes('secret'));assert.throws(()=>restRead(workbook,'sheets',[],'WELCOME_CELLS',()=>{throw Error('fixture-oauth');},'fixture-oauth'),/SBR_SHEETS_WELCOME_CELLS_NETWORK/);});
+test('actual production Sheets field masks are balanced and preserve table, checkbox and chip fields',()=>{
+ const calendar=read('DiscordCalendar.gs'),bridge=read('CommunityBridge.gs');
+ const masks=[...calendar.matchAll(/discordSheetsRead_\(id,'([^']+)'/g),...bridge.matchAll(/discordSheetsRead_\(id,'([^']+)'/g)].map(x=>x[1]);
+ assert.equal(masks.length,3);
+ for(const mask of masks){
+  let depth=0;for(const ch of mask){if(ch==='(')depth++;else if(ch===')')assert.ok(--depth>=0,mask);}assert.equal(depth,0,mask);
+  let called=false;restRead(workbook,mask,[],'TABLE_METADATA',()=>{called=true;return {getResponseCode:()=>200,getContentText:()=>'{"sheets":[]}'};},'fixture');assert.ok(called);
+ }
+ assert.ok(masks[0].includes('columnProperties(columnIndex,columnType)'));
+ assert.ok(masks[1].includes('chipRuns')&&masks[1].includes('dataValidation'));
+ assert.ok(masks[2].includes('chipRuns')&&masks[2].includes('properties(sheetId)'));
+});
+test('unbalanced field masks fail before any API request',()=>{for(const mask of ['sheets(data(rowData(values(chipRuns)))','sheets(data))',''])assert.throws(()=>restRead(workbook,mask,[],'SCHEDULE_CELLS',()=>{assert.fail('must not fetch');},'fixture'),/SBR_SHEETS_SCHEDULE_CELLS_FIELD_MASK_INVALID/);});
 console.log(n+'/'+n+' passed');

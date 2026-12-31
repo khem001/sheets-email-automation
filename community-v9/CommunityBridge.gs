@@ -228,7 +228,7 @@ function discordHistoryStore_(p){
         if(JSON.stringify(checked)!==JSON.stringify(pair))throw Error('HISTORY_WRITE_VERIFY_REQUIRED');
         if(projected){
           const item=projected.item,range="'"+item.tab.replace(/'/g,"''")+"'!"+(item.recurring?'C'+item.row+':I'+item.row:'F'+item.row+':M'+item.row);
-          const checkedRow=discordSheetsRead_(id,'sheets(properties(sheetId),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,hyperlink,chipRuns,textFormatRuns,userEnteredFormat(textFormat(link)))))',[range],'RECEIPT_READBACK');
+          const checkedRow=discordSheetsRead_(id,'sheets(properties(sheetId),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,hyperlink,chipRuns,textFormatRuns,userEnteredFormat(textFormat(link))))))',[range],'RECEIPT_READBACK');
           if(checkedRow.sheets?.length!==1||checkedRow.sheets[0].properties.sheetId!==item.sheetId)throw Error('SBR_PROJECTION_VERIFY_REQUIRED');
           DiscordScheduleProjectionVerify_(item,projected.requests,checkedRow.sheets[0].data?.[0],discordCalendarReader_().cellLink);
         }
