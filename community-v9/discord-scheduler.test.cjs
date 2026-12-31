@@ -71,5 +71,20 @@ test('callback validates actual HMAC, coalesces and rejects duplicate and paused
  function event(number,signed=true){const x={ts:Date.now(),channel,resource,number,state:'update'};x.sig=signed?mac(key,['drive-event-v1',x.ts,channel,resource,number,'update'].join('\n')):'b'.repeat(64);return JSON.parse(post({postData:{contents:JSON.stringify(x)}}).value).ok;}
  assert.equal(event('1',false),false);assert.equal(creates,0);assert.equal(event('2'),true);assert.equal(creates,1);assert.equal(event('2'),true);assert.equal(event('1'),true);assert.equal(creates,1);assert.equal(event('3'),true);assert.equal(creates,1);p.DISCORD_ENABLED='false';assert.equal(event('4'),true);assert.equal(JSON.parse(p.DISCORD_WEBHOOK_WATCH).current.number,'3');assert.equal(creates,1);
 });
+test('preflight proof requires private HEAD, exact trigger, paused automation and unchanged identity',()=>{
+ const finish=vm.runInContext('DiscordWebhookProbeFinish_',ctx),ready=vm.runInContext('DiscordWebhookProbeReady_',ctx);
+ const v={DISCORD_ENABLED:'false',DISCORD_WEBHOOK_PROBE:JSON.stringify({state:'CALLBACK_ACCEPTED',triggerId:'probe',expires:now+300000,identity:'identity'})},p={getProperty:k=>v[k]??null,setProperty:(k,x)=>{v[k]=x;}};
+ assert.equal(ready(p,now,'identity'),false);assert.equal(finish(p,{triggerUid:'wrong'},now,'HEAD_VERIFIED'),false);
+ assert.equal(finish(p,{triggerUid:'probe'},now,'HEAD_VERIFIED'),true);assert.equal(ready(p,now,'identity'),true);
+ assert.equal(ready(p,now,'changed'),false);assert.equal(ready(p,now+86400001,'identity'),false);
+ v.DISCORD_WEBHOOK_PROBE=JSON.stringify({state:'CALLBACK_ACCEPTED',triggerId:'probe',expires:now+300000,identity:'identity'});
+ assert.equal(finish(p,{triggerUid:'probe'},now,'CALLBACK_VERSION_EXECUTED'),true);assert.equal(ready(p,now,'identity'),false);
+ v.DISCORD_ENABLED='true';v.DISCORD_WEBHOOK_PROBE=JSON.stringify({state:'CALLBACK_ACCEPTED',triggerId:'probe',expires:now+300000,identity:'identity'});
+ finish(p,{triggerUid:'probe'},now,'HEAD_VERIFIED');assert.equal(JSON.parse(v.DISCORD_WEBHOOK_PROBE).state,'PAUSE_REQUIRED');
+});
+test('preflight HMAC domain separated and expires',()=>{
+ const valid=vm.runInContext('DiscordWebhookProbeValid_',ctx),key='a'.repeat(64),sig='b'.repeat(64),x={kind:'probe',ts:now,nonce:'12345678-1234-1234-1234-123456789012',sig};
+ assert.equal(valid(x,key,now,()=>sig),true);assert.equal(valid({...x,kind:'update'},key,now,()=>sig),false);assert.equal(valid({...x,sig:'c'.repeat(64)},key,now,()=>sig),false);assert.equal(valid(x,key,now+300001,()=>sig),false);
+});
 require('node:child_process').execFileSync(process.execPath,[path.join(__dirname,'webhook','worker.test.mjs')],{stdio:'inherit'});
 console.log(n+'/'+n+' passed');

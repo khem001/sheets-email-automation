@@ -11,3 +11,7 @@
 QA gates: unauthenticated GET only plain text, unsigned POST no mutation, actual watch registration/renewal, callback clock execution in restored HEAD, API edit without manual refresh, replay/out-of-order, no loops from receipt writes, pause, prior relay/Email regression. No production until verified.
 
 Fast path: หาก dirty-only wake ยังห่างจากกำหนดโพสต์/เก็บผล/ต่ออายุอย่างน้อย 60 วินาที จะอ่านเฉพาะกำหนดการและเทียบ SHA-256 ก่อน หากไม่เปลี่ยน จะไม่อ่าน ledger หรือคำนวณคิวใหม่ และคืน timer เดิมตามกำหนดปกติ. หากเปลี่ยนหรือใกล้ถึงกำหนด ให้ใช้ full snapshot และ guard เดิม. Advanced Drive v3 ถูกเปิดใน manifest ของ QA เพื่อให้ Drive API ใช้งานกับ default Cloud project; ไม่เพิ่ม OAuth scope. ต้องตรวจว่า policy ของ Workspace อนุญาตจริง.
+
+## Mandatory private HEAD preflight
+
+ก่อนเปิด Webhook ต้องปิดโพสต์อัตโนมัติและ Webhook เดิมไว้ ตั้ง Script Property `DISCORD_WEBHOOK_CALLBACK_URL` เป็น /exec ของ callback-only deployment. หลัง restore private HEAD ครบแล้ว เรียก `communityDiscordWebhookPreflight` จาก editor. ตรวจ Drive API, GET response และ unsigned POST จาก callback ก่อนส่ง signed nonce; callback สร้าง one-shot QA clock เท่านั้น (ไม่ส่ง Discord/Email). เรียก `communityDiscordWebhookProbeStatus` แล้วต้องเห็น `HEAD_VERIFIED` และ `ready:true` จาก private HEAD. Probe หมดอายุ 5 นาที, proof ใช้ได้ 24 ชั่วโมงและผูกกับ sheet, secret และ callback URL. หากไม่ผ่าน ห้ามเปิด watch; archive callback ที่ไม่ผ่าน. ไม่มีการเปิด anonymous access ของเว็บจัดการเดิม. การเปลี่ยน callback URL/key ต้อง preflight ใหม่.

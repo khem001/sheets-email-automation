@@ -260,6 +260,7 @@ function communityDiscordWebhookStart(){
   discordCalendarOwner_();const p=PropertiesService.getScriptProperties();
   discordSchedulerLock_(()=>{
     if(p.getProperty('DISCORD_ENABLED')!=='true'||!p.getProperty('DISCORD_SHEET_ID')||!/^[a-f0-9]{64}$/.test(p.getProperty('DISCORD_WEBHOOK_KEY')||''))throw Error('WEBHOOK_SETUP_REQUIRED');
+    if(!DiscordWebhookProbeReady_(p,Date.now(),discordWebhookProbeIdentity_(p)))throw Error('WEBHOOK_PREFLIGHT_REQUIRED');
     p.setProperties({DISCORD_WEBHOOK_ACTIVE:'true',DISCORD_WEBHOOK_SHEET_ID:p.getProperty('DISCORD_SHEET_ID'),DISCORD_WEBHOOK_RENEW_AT:String(Date.now()),DISCORD_WEBHOOK_RENEW_FAILURES:'0'});
   });discordSchedulerReplanV9_();return communityDiscordWebhookStatus();
 }
@@ -271,4 +272,80 @@ function communityDiscordWebhookStop(){
 function communityDiscordWebhookStatus(){
   discordCalendarOwner_();const p=PropertiesService.getScriptProperties(),w=DiscordWebhookJson_(p.getProperty('DISCORD_WEBHOOK_WATCH'));
   return {active:discordWebhookConfigured_(p),expiresAt:w?.current?.expires||null,lastSync:Number(p.getProperty('DISCORD_WEBHOOK_LAST_SYNC'))||null,lastChanged:p.getProperty('DISCORD_WEBHOOK_LAST_CHANGED')==='true',error:p.getProperty('DISCORD_WEBHOOK_ERROR')||null};
+}
+
+
+function DiscordWebhookProbeText_(x){return ['drive-probe-v1',x.ts,x.nonce].join('\n');}
+function DiscordWebhookProbeValid_(x,key,now,mac){
+  return !!x&&x.kind==='probe'&&/^[a-f0-9]{64}$/.test(key||'')&&Number.isSafeInteger(x.ts)&&Math.abs(now-x.ts)<=300000&&/^[a-f0-9-]{36}$/.test(x.nonce||'')&&DiscordWebhookEqual_(x.sig,mac(key,DiscordWebhookProbeText_(x)));
+}
+function DiscordWebhookProbeFinish_(p,e,now,state){
+  const probe=DiscordWebhookJson_(p.getProperty('DISCORD_WEBHOOK_PROBE'));
+  if(!probe||probe.state!=='CALLBACK_ACCEPTED'||!e||String(e.triggerUid)!==probe.triggerId)return false;
+  const result=p.getProperty('DISCORD_ENABLED')!=='false'?'PAUSE_REQUIRED':probe.expires<now?'EXPIRED':state;
+  p.setProperty('DISCORD_WEBHOOK_PROBE',JSON.stringify({...probe,state:result,completedAt:now}));
+  return true;
+}
+
+function discordWebhookProbeIdentity_(p){
+  const sheet=p.getProperty('DISCORD_SHEET_ID'),key=p.getProperty('DISCORD_WEBHOOK_KEY'),url=p.getProperty('DISCORD_WEBHOOK_CALLBACK_URL');
+  if(!sheet||p.getProperty('DISCORD_HISTORY_SHEET_ID')!==sheet||!/^[a-f0-9]{64}$/.test(key||'')||!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,200}\/exec$/.test(url||''))throw Error('WEBHOOK_SETUP_REQUIRED');
+  return discordDeliveryHash_(JSON.stringify([sheet,key,url]));
+}
+function DiscordWebhookProbeReady_(p,now,identity){
+  const x=DiscordWebhookJson_(p.getProperty('DISCORD_WEBHOOK_PROBE'));
+  return !!x&&x.state==='HEAD_VERIFIED'&&x.identity===identity&&Number.isFinite(x.completedAt)&&x.completedAt<=now&&now-x.completedAt<=86400000;
+}
+function discordWebhookProbeFetch_(url,method,body){
+  const opts={method,muteHttpExceptions:true,followRedirects:false,validateHttpsCertificates:true};
+  if(method==='post'){opts.contentType='application/json';opts.payload=JSON.stringify(body);}
+  let r=UrlFetchApp.fetch(url,opts);
+  if([302,303].includes(r.getResponseCode())){
+    const headers=r.getAllHeaders(),name=Object.keys(headers).find(k=>k.toLowerCase()==='location'),loc=name?headers[name]:'';
+    if(typeof loc!=='string'||!/^https:\/\/script\.googleusercontent\.com\/[^\s#]*$/.test(loc))throw Error('WEBHOOK_CALLBACK_REDIRECT');
+    r=UrlFetchApp.fetch(loc,{method:'get',muteHttpExceptions:true,followRedirects:false,validateHttpsCertificates:true});
+  }
+  if(r.getResponseCode()!==200)throw Error('WEBHOOK_CALLBACK_UNREACHABLE');
+  const text=r.getContentText();if(text.length>256)throw Error('WEBHOOK_CALLBACK_RESPONSE');
+  return text;
+}
+/** Explicit QA preflight: no posts, no email, no watch registration, and no recurring polling. */
+function communityDiscordWebhookPreflight(){
+  discordCalendarOwner_();const p=PropertiesService.getScriptProperties();
+  const armed=discordSchedulerLock_(()=>{
+    if(p.getProperty('DISCORD_ENABLED')!=='false'||p.getProperty('DISCORD_WEBHOOK_ACTIVE')==='true')throw Error('WEBHOOK_PAUSE_REQUIRED');
+    const identity=discordWebhookProbeIdentity_(p),now=Date.now(),sheet=p.getProperty('DISCORD_SHEET_ID');
+    // Verify the already configured file and Drive API before any external callback.
+    let metadata;try{metadata=Drive.Files.get(sheet,{fields:'id,mimeType,trashed,capabilities(canEdit)',supportsAllDrives:true});}catch(_){throw Error('WEBHOOK_DRIVE_API_REQUIRED');}
+    if(metadata.id!==sheet||metadata.mimeType!=='application/vnd.google-apps.spreadsheet'||metadata.trashed===true||metadata.capabilities?.canEdit!==true)throw Error('WEBHOOK_DRIVE_FILE_INVALID');
+    const old=DiscordWebhookJson_(p.getProperty('DISCORD_WEBHOOK_PROBE'));
+    if(old&&['ARMED','CALLBACK_ACCEPTED'].includes(old.state)&&old.expires>now)throw Error('WEBHOOK_PROBE_IN_PROGRESS');
+    for(const t of ScriptApp.getProjectTriggers())if(t.getHandlerFunction()==='discordWebhookProbeWake_')ScriptApp.deleteTrigger(t);
+    const probe={state:'ARMED',nonce:Utilities.getUuid().toLowerCase(),identity,expires:now+300000};
+    p.setProperty('DISCORD_WEBHOOK_PROBE',JSON.stringify(probe));
+    return {probe,url:p.getProperty('DISCORD_WEBHOOK_CALLBACK_URL'),key:p.getProperty('DISCORD_WEBHOOK_KEY')};
+  });
+  try{
+    if(discordWebhookProbeFetch_(armed.url,'get')!=='SBR Drive notification receiver v1')throw Error('WEBHOOK_CALLBACK_NOT_ISOLATED');
+    if(DiscordWebhookJson_(discordWebhookProbeFetch_(armed.url,'post',{kind:'probe'}))?.ok!==false)throw Error('WEBHOOK_CALLBACK_AUTH_FAILED');
+    const x={kind:'probe',ts:Date.now(),nonce:armed.probe.nonce};x.sig=DiscordWebhookMac_(armed.key,DiscordWebhookProbeText_(x));
+    if(DiscordWebhookJson_(discordWebhookProbeFetch_(armed.url,'post',x))?.ok!==true)throw Error('WEBHOOK_CALLBACK_REJECTED');
+  }catch(e){
+    discordSchedulerLock_(()=>{const current=DiscordWebhookJson_(p.getProperty('DISCORD_WEBHOOK_PROBE'));if(current?.nonce===armed.probe.nonce&&current.state==='ARMED')p.setProperty('DISCORD_WEBHOOK_PROBE',JSON.stringify({...current,state:'CALLBACK_FAILED'}));});
+    throw Error(/^WEBHOOK_[A-Z_]+$/.test(e?.message||'')?e.message:'WEBHOOK_CALLBACK_FAILED');
+  }
+  return communityDiscordWebhookProbeStatus();
+}
+function discordWebhookProbeWake_(e){
+  return discordSchedulerLock_(()=>{
+    const p=PropertiesService.getScriptProperties();
+    try{DiscordWebhookProbeFinish_(p,e,Date.now(),'HEAD_VERIFIED');}
+    finally{for(const t of ScriptApp.getProjectTriggers())if(t.getHandlerFunction()==='discordWebhookProbeWake_'&&String(e?.triggerUid)===t.getUniqueId())ScriptApp.deleteTrigger(t);}
+  });
+}
+function communityDiscordWebhookProbeStatus(){
+  discordCalendarOwner_();const p=PropertiesService.getScriptProperties(),x=DiscordWebhookJson_(p.getProperty('DISCORD_WEBHOOK_PROBE')),now=Date.now();
+  if(!x)return {state:'NOT_TESTED',ready:false};
+  let ready=false;try{ready=DiscordWebhookProbeReady_(p,now,discordWebhookProbeIdentity_(p));}catch(_){}
+  return {state:['ARMED','CALLBACK_ACCEPTED'].includes(x.state)&&x.expires<now?'EXPIRED':x.state,ready,completedAt:x.completedAt||null};
 }
