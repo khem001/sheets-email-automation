@@ -46,6 +46,7 @@ const allow={
     "discordCollectActivityDue_"
   ],
   "CommunityBridge.gs": [
+    "DiscordWelcomeDays_",
     "DiscordHistoryLedger_",
     "discordHistoryHeaders_",
     "discordHistoryPrivateBook_",

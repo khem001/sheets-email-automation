@@ -85,6 +85,21 @@ function installCommunityUiV9_(){
     body.append(make('p','muted','Poll ปิดเมื่อครบเวลา · Reaction ยังสามารถกดได้หลังครบเวลา · เมื่อมีทั้งสองอย่าง ระบบเก็บผลรวมครั้งเดียวหลังครบทั้งสองกำหนด'));
     body.append(make('p','muted','หยุดโพสต์อัตโนมัติก่อนเปลี่ยนค่า · มีผลกับโพสต์ใหม่เท่านั้น'));
     const d=dialog('Poll และ Reaction',body);body.append(actionBtn('บันทึก',async()=>{if(!hours.checkValidity()||!reaction.checkValidity())throw Error('ระบุจำนวนเต็ม 1–168 ชั่วโมง');await call('communityDiscordSetPoll',Number(hours.value),multi.checked,Number(reaction.value));d.close();toast('บันทึกค่ากิจกรรมแล้ว');await refreshDc();}));}
+  const welcomeDayLabels={1:'จันทร์',2:'อังคาร',3:'พุธ',4:'พฤหัสบดี',5:'ศุกร์',6:'เสาร์',0:'อาทิตย์'},welcomeDayOrder=[1,2,3,4,5,6,0];
+  function welcomeDaysSummary(days){const a=Array.isArray(days)?days:[1,2,3,4,5];return !a.length?'พัก Welcome':a.length===7?'ทุกวัน':a.length===5&&[1,2,3,4,5].every(x=>a.includes(x))?'จันทร์–ศุกร์':a.length===2&&a.includes(0)&&a.includes(6)?'เสาร์–อาทิตย์':welcomeDayOrder.filter(x=>a.includes(x)).map(x=>welcomeDayLabels[x]).join(' · ');}
+  function welcomeDaysModal(){
+    const body=make('div'),selected=new Set(Array.isArray(dcSettings?.welcomeDays)?dcSettings.welcomeDays:[1,2,3,4,5]),boxes=new Map();
+    body.append(make('p','muted','เลือกวันส่งข้อความ Welcome ตามเวลาในแท็บ Welcome (เวลาไทย) · ไม่กระทบโพสต์กิจกรรมอื่น'));
+    const presets=make('div','actions'),grid=make('div','community-welcome-days');
+    function preset(days){for(const [day,box] of boxes)box.checked=days.includes(day);}
+    for(const [title,days] of [['ทุกวัน',[0,1,2,3,4,5,6]],['วันทำงาน',[1,2,3,4,5]],['วันหยุดสุดสัปดาห์',[0,6]],['ไม่เลือกวัน',[]]])presets.append(btn(title,()=>preset(days)));
+    body.append(presets,grid);
+    for(const day of welcomeDayOrder){const label=make('label'),box=make('input');box.type='checkbox';box.checked=selected.has(day);boxes.set(day,box);label.append(box,make('span','',welcomeDayLabels[day]));grid.append(label);}
+    body.append(make('p','muted','หากไม่เลือกวัน ระบบจะพักเฉพาะ Welcome · ยังต้องเปิด Checkbox ในชีต Welcome เพื่อส่ง · โพสต์ที่ส่งแล้วจะไม่ส่งซ้ำ'));
+    const d=dialog('วันส่งข้อความ Welcome',body);
+    body.append(actionBtn('บันทึก',async()=>{const days=[...boxes].filter(([,box])=>box.checked).map(([day])=>day);const r=await call('communityDiscordSetWelcomeDays',days);d.close();toast(r.postingPaused?'บันทึกแล้ว · ระบบโพสต์พักเพื่อให้ตรวจสอบ Scheduler':'บันทึกวันส่ง Welcome แล้ว');await refreshDc();}));
+  }
+  style.textContent+='.community-welcome-days{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}.community-welcome-days label{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:8px;padding:10px}.community-welcome-days input{width:auto;margin:0}';
   function renderDcSettings(){const body=sections.dcSettings;body.replaceChildren();const tabs=make('div','community-setting-tabs');for(const [key,label] of [['connection','การเชื่อมต่อ'],['posting','การโพสต์']])tabs.append(btn(label,()=>{dcGroup=key;renderDcSettings()},'secondary'+(key===dcGroup?' active':'')));const layout=make('div','community-settings-layout'),card=make('article','panel');layout.append(tabs,card);body.append(layout);card.append(make('h2','',dcGroup==='connection'?'การเชื่อมต่อ':'การโพสต์'));
     const s=dcSettings;if(!s){card.append(make('p','muted','ยังไม่ได้โหลดการตั้งค่า'));return;}
     if(dcGroup==='connection'){
@@ -102,6 +117,7 @@ function installCommunityUiV9_(){
       row(card,'Scheduler',s.trigger.ready?'มี Trigger · '+date(s.trigger.nextAt):'ยังไม่พร้อม',null,'script');
       const w=s.webhook;if(w)row(card,'ซิงก์กำหนดการผ่าน Webhook',!w.active?'ยังไม่เปิดใช้งาน':!s.enabled?'พักตามสถานะโพสต์':(w.error?'ต้องตรวจสอบ · '+w.error:w.expiresAt&&w.expiresAt>Date.now()?'Watch ลงทะเบียนแล้ว':'รอลงทะเบียน')+(w.lastSync?' · ซิงก์ล่าสุด '+date(w.lastSync):''),null,'script');
       if(s.schedulerError)card.append(make('p','community-note muted','ระบบต้องตรวจสอบ Trigger หรือข้อมูลปฏิทินก่อนเปิดอีกครั้ง'+(s.schedulerErrorCode?' · '+s.schedulerErrorCode:'')));
+      row(card,'วันส่งข้อความ Welcome',welcomeDaysSummary(s.welcomeDays),btn('จัดการ',welcomeDaysModal));
       row(card,'โพล',s.poll.hours+' ชั่วโมง · '+(s.poll.multiselect?'หลายคำตอบ':'คำตอบเดียว'),btn('จัดการ',pollModal));
       row(card,'Reaction',(s.reaction?.hours||24)+' ชั่วโมงก่อนเก็บผล',btn('จัดการ',pollModal));
     }
@@ -219,7 +235,7 @@ function installCommunityUiV9_(){
     if(!list.children.length)list.append(make('p','muted','ไม่มีคำสั่งเพิ่มเติม'));
     const details=make('details','community-post-details');details.append(make('summary','','รายละเอียด'));
     const info=make('div','community-post-detailbody');
-    if(i.recurring)info.append(make('p','muted','Welcome รายวัน · ใช้ Checkbox เดียวกันทุกวัน'));
+    if(i.recurring)info.append(make('p','muted','Welcome · ใช้ Checkbox เดียวกันและวันส่งจาก Settings'));
     if(i.sourceError)info.append(make('p','muted','ข้อมูลไม่พร้อม: '+(postIssue(i)||i.sourceError)+' ('+i.sourceError+')'));
     if(i.reason)info.append(make('p','muted','เหตุผล: '+i.reason));
     if(i.managementState)info.append(make('p','muted',postIssue(i)));

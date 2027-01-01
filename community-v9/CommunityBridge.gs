@@ -16,7 +16,7 @@ function CommunityDiscordReadModel_(d){
     const timer=parse(get(p,'DISCORD_SCHEDULER_TIMER_V9'));
     const timers=d.timers();
     const watch=parse(get(p,'DISCORD_WEBHOOK_WATCH')),webhook={active:get(p,'DISCORD_WEBHOOK_ACTIVE')==='true'&&!!get(p,'DISCORD_SHEET_ID')&&get(p,'DISCORD_WEBHOOK_SHEET_ID')===get(p,'DISCORD_SHEET_ID'),expiresAt:Number.isFinite(watch.current?.expires)?watch.current.expires:null,lastSync:Number(get(p,'DISCORD_WEBHOOK_LAST_SYNC'))||null,lastChanged:get(p,'DISCORD_WEBHOOK_LAST_CHANGED')==='true',error:/^(?:WATCH_HTTP_\d{3}|WATCH_SETUP_FAILED)$/.test(get(p,'DISCORD_WEBHOOK_ERROR'))?get(p,'DISCORD_WEBHOOK_ERROR'):null};
-    return {webhook,configured:!!get(p,'DISCORD_BOT_TOKEN'),botName:get(p,'DISCORD_BOT_NAME').slice(0,100),guildId:isId(get(p,'DISCORD_GUILD_ID'))?get(p,'DISCORD_GUILD_ID'):'',channels,sheetId:/^[A-Za-z0-9_-]{10,180}$/.test(get(p,'DISCORD_SHEET_ID'))?get(p,'DISCORD_SHEET_ID'):'',historySheetId:/^[A-Za-z0-9_-]{10,180}$/.test(get(p,'DISCORD_HISTORY_SHEET_ID'))?get(p,'DISCORD_HISTORY_SHEET_ID'):'',enabled:get(p,'DISCORD_ENABLED')==='true',schedulerError:!!get(p,'DISCORD_SCHEDULER_ERROR'),schedulerErrorCode:/^(?:SNAPSHOT|PREPARE|DISPATCH|RESULT|REPLAN|EDIT|UNKNOWN)_(?:(?:HISTORY|SBR|DISCORD|SCHEDULER|CALENDAR|MONTH|SHEET|TRIGGER|INVALID|RECEIPT|MISSING|MULTIPLE|WELCOME|RESULT|BOT|ROOM)_[A-Z0-9_]{1,100}|UNEXPECTED_ERROR)$/.test(get(p,'DISCORD_SCHEDULER_ERROR'))?get(p,'DISCORD_SCHEDULER_ERROR'):null,poll:{hours:Number.isInteger(hours)&&hours>=1&&hours<=168?hours:24,multiselect:get(p,'DISCORD_POLL_MULTI')==='true'},reaction:{hours:Number.isInteger(reactionHours)&&reactionHours>=1&&reactionHours<=168?reactionHours:24},trigger:{count:timers.length,ready:timers.length===1&&timers[0]===timer.id,nextAt:Number.isFinite(timer.at)&&timers.includes(timer.id)?timer.at:null}};
+    return {welcomeDays:DiscordWelcomeDays_(p.DISCORD_WELCOME_DAYS),webhook,configured:!!get(p,'DISCORD_BOT_TOKEN'),botName:get(p,'DISCORD_BOT_NAME').slice(0,100),guildId:isId(get(p,'DISCORD_GUILD_ID'))?get(p,'DISCORD_GUILD_ID'):'',channels,sheetId:/^[A-Za-z0-9_-]{10,180}$/.test(get(p,'DISCORD_SHEET_ID'))?get(p,'DISCORD_SHEET_ID'):'',historySheetId:/^[A-Za-z0-9_-]{10,180}$/.test(get(p,'DISCORD_HISTORY_SHEET_ID'))?get(p,'DISCORD_HISTORY_SHEET_ID'):'',enabled:get(p,'DISCORD_ENABLED')==='true',schedulerError:!!get(p,'DISCORD_SCHEDULER_ERROR'),schedulerErrorCode:/^(?:SNAPSHOT|PREPARE|DISPATCH|RESULT|REPLAN|EDIT|UNKNOWN)_(?:(?:HISTORY|SBR|DISCORD|SCHEDULER|CALENDAR|MONTH|SHEET|TRIGGER|INVALID|RECEIPT|MISSING|MULTIPLE|WELCOME|RESULT|BOT|ROOM)_[A-Z0-9_]{1,100}|UNEXPECTED_ERROR)$/.test(get(p,'DISCORD_SCHEDULER_ERROR'))?get(p,'DISCORD_SCHEDULER_ERROR'):null,poll:{hours:Number.isInteger(hours)&&hours>=1&&hours<=168?hours:24,multiselect:get(p,'DISCORD_POLL_MULTI')==='true'},reaction:{hours:Number.isInteger(reactionHours)&&reactionHours>=1&&reactionHours<=168?reactionHours:24},trigger:{count:timers.length,ready:timers.length===1&&timers[0]===timer.id,nextAt:Number.isFinite(timer.at)&&timers.includes(timer.id)?timer.at:null}};
   }
   function history(p){
     return Object.keys(p).filter(k=>k.startsWith('DC_RECEIPT_')).map(k=>receipt(p[k])).filter(Boolean).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
@@ -72,6 +72,21 @@ function communityDiscordGetState(view,force){
     calendar:refresh=>discordReadCalendar(refresh),
     receiptKey:discordDeliveryReceiptKey_
   }).read(view,force);
+}
+/** Sunday=0, Monday=1. Missing legacy setting defaults to weekdays; corrupt data fails closed. */
+function DiscordWelcomeDays_(raw){
+  if(raw===null||raw===undefined)return [1,2,3,4,5];
+  try{const a=JSON.parse(raw);return Array.isArray(a)&&a.every(x=>Number.isInteger(x)&&x>=0&&x<=6)&&new Set(a).size===a.length?a.slice().sort((x,y)=>x-y):[];}catch(_){return [];}
+}
+function communityDiscordSetWelcomeDays(days){
+  discordCalendarOwner_();
+  if(!Array.isArray(days)||days.some(x=>!Number.isInteger(x)||x<0||x>6)||new Set(days).size!==days.length)throw Error('วันส่ง Welcome ไม่ถูกต้อง');
+  const saved=days.slice().sort((a,b)=>a-b),p=PropertiesService.getScriptProperties();
+  const changed=discordSchedulerLock_(()=>{const value=JSON.stringify(saved);if(p.getProperty('DISCORD_WELCOME_DAYS')===value)return false;p.setProperties({DISCORD_WELCOME_DAYS:value},false);return true;});
+  if(changed&&p.getProperty('DISCORD_ENABLED')==='true'){
+    try{discordSchedulerReplanV9_();}catch(e){discordAutomationFailClosed_('REPLAN_REQUIRED');return {days:saved,postingPaused:true};}
+  }
+  return {days:saved,postingPaused:false};
 }
 function communityDiscordSetPoll(hours,multiselect,reactionHours){
   discordCalendarOwner_();

@@ -11,7 +11,7 @@ if(JSON.stringify(fs.readdirSync(source).sort())!==JSON.stringify(names))throw E
 fs.rmSync(out,{recursive:true,force:true});fs.mkdirSync(path.join(out,'apps-script'),{recursive:true});
 for(const name of names)fs.copyFileSync(path.join(source,name),path.join(out,'apps-script',name));
 fs.copyFileSync(path.join(root,'community-v9','INSTALL-QA-TH.md'),path.join(out,'INSTALL-QA-TH.md'));
-fs.writeFileSync(path.join(out,'BUILD.json'),JSON.stringify({version:'V9.3',stage:'QA_CANDIDATE',productionReady:false,commit,runId:process.env.GITHUB_RUN_ID,runAttempt:process.env.GITHUB_RUN_ATTEMPT||'1',testedWith:'fixture regressions and Chromium; no live service verification'},null,2)+'\n');
+fs.writeFileSync(path.join(out,'BUILD.json'),JSON.stringify({version:'V9.4',stage:'QA_CANDIDATE',productionReady:false,commit,runId:process.env.GITHUB_RUN_ID,runAttempt:process.env.GITHUB_RUN_ATTEMPT||'1',testedWith:'fixture regressions and Chromium; no live service verification'},null,2)+'\n');
 fs.copyFileSync(path.join(root,'community-v9','POST-MANAGEMENT-V93-QA.md'),path.join(out,'POST-MANAGEMENT-V93-QA.md'));
 const receiver=require('../community-v9/webhook/build-receiver.cjs').build();
 fs.mkdirSync(path.join(out,'receiver'),{recursive:true});

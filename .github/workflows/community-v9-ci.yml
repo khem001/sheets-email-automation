@@ -73,7 +73,7 @@ jobs:
       - name: Upload QA candidate (not production)
         uses: actions/upload-artifact@v4
         with:
-          name: SBR-Community-V9.3-QA-${{ github.run_id }}
+          name: SBR-Community-V9.4-QA-${{ github.run_id }}
           path: build/community-v9-qa/
           if-no-files-found: error
           retention-days: 14

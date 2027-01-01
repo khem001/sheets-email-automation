@@ -45,7 +45,13 @@ function DiscordCalendarReader_(core, deps) {
     const checkboxKind=table?(typed?.columnType==='BOOLEAN'?'TABLE_BOOLEAN':'TABLE_INVALID'):'CELL';
     const valid=typeof checked==='boolean'&&(checkboxKind==='TABLE_BOOLEAN'||checkboxKind==='CELL'&&row[4]?.dataValidation?.condition?.type==='BOOLEAN'&&!(row[4].dataValidation.condition.values||[]).length);
     if(!title||!valid)return err('WELCOME_SETUP_REQUIRED');
-    const days=options.key?[now]:[now,now+86400000];
+    // Bangkok civil weekdays; retain today's occurrence and the next selected day, even across a week/month.
+    const allowed=deps.welcomeDays?deps.welcomeDays():[1,2,3,4,5];
+    const selectedDay=ms=>{const d=core.monthAt(ms);return allowed.includes(new Date(Date.UTC(d.year,d.month-1,d.day)).getUTCDay());};
+    const days=[];
+    if(selectedDay(now))days.push(now);
+    if(!options.key)for(let offset=1;offset<=7;offset++){const ms=now+offset*86400000;if(selectedDay(ms)){days.push(ms);break;}}
+    if(!days.length)return result;
     let docId=null,imageId=null,sourceError=null;
     try{docId=cellLink(row[2],'doc');imageId=cellLink(row[3],'image');}catch(e){sourceError=e.message;}
     const lastSent=val(row[6]),lastLink=val(row[7]),lastDay=lastSent.match(/^(\d{4}-\d{2}-\d{2})(?: |$)/)?.[1]||null;
@@ -237,6 +243,7 @@ function discordSheetsRead_(id,fields,ranges,stage){
 function discordCalendarReader_(options={}){
   return DiscordCalendarReader_(CommunityDiscordCore(),{
     scheduleTable:true,
+    welcomeDays:()=>DiscordWelcomeDays_(PropertiesService.getScriptProperties().getProperty('DISCORD_WELCOME_DAYS')),
     tabs:id=>(discordSheetsRead_(id,'sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),tables(range,columnProperties(columnIndex,columnType)))',[],'TABLE_METADATA').sheets||[]).map(s=>({...s.properties,tables:s.tables||[]})),
     cells:(id,tab)=>{
       const result=discordSheetsRead_(id,'sheets(data(startRow,startColumn,rowData(values(formattedValue,effectiveValue,userEnteredValue,hyperlink,chipRuns,textFormatRuns,userEnteredFormat(textFormat(link)),dataValidation))))',["'"+tab.replace(/'/g,"''")+"'!"+(tab==='Welcome'?'A:I':'A:M')],tab==='Welcome'?'WELCOME_CELLS':'SCHEDULE_CELLS');
