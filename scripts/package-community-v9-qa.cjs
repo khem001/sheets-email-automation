@@ -11,8 +11,14 @@ if(JSON.stringify(fs.readdirSync(source).sort())!==JSON.stringify(names))throw E
 fs.rmSync(out,{recursive:true,force:true});fs.mkdirSync(path.join(out,'apps-script'),{recursive:true});
 for(const name of names)fs.copyFileSync(path.join(source,name),path.join(out,'apps-script',name));
 fs.copyFileSync(path.join(root,'community-v9','INSTALL-QA-TH.md'),path.join(out,'INSTALL-QA-TH.md'));
-fs.writeFileSync(path.join(out,'BUILD.json'),JSON.stringify({version:'V9.2',stage:'QA_CANDIDATE',productionReady:false,commit,runId:process.env.GITHUB_RUN_ID,runAttempt:process.env.GITHUB_RUN_ATTEMPT||'1',testedWith:'fixture regressions and Chromium; no live service verification'},null,2)+'\n');
-const files=['BUILD.json','INSTALL-QA-TH.md',...names.map(n=>'apps-script/'+n)].sort();
+fs.writeFileSync(path.join(out,'BUILD.json'),JSON.stringify({version:'V9.3',stage:'QA_CANDIDATE',productionReady:false,commit,runId:process.env.GITHUB_RUN_ID,runAttempt:process.env.GITHUB_RUN_ATTEMPT||'1',testedWith:'fixture regressions and Chromium; no live service verification'},null,2)+'\n');
+fs.copyFileSync(path.join(root,'community-v9','POST-MANAGEMENT-V93-QA.md'),path.join(out,'POST-MANAGEMENT-V93-QA.md'));
+const receiver=require('../community-v9/webhook/build-receiver.cjs').build();
+fs.mkdirSync(path.join(out,'receiver'),{recursive:true});
+for(const n of ['Receiver.gs','appsscript.json'])fs.copyFileSync(path.join(receiver,n),path.join(out,'receiver',n));
+fs.mkdirSync(path.join(out,'worker'),{recursive:true});
+fs.copyFileSync(path.join(root,'community-v9','webhook','worker.mjs'),path.join(out,'worker','worker.mjs'));
+const files=['BUILD.json','INSTALL-QA-TH.md','POST-MANAGEMENT-V93-QA.md','receiver/Receiver.gs','receiver/appsscript.json','worker/worker.mjs',...names.map(n=>'apps-script/'+n)].sort();
 const sums=files.map(n=>crypto.createHash('sha256').update(fs.readFileSync(path.join(out,n))).digest('hex')+'  '+n).join('\n')+'\n';
 fs.writeFileSync(path.join(out,'SHA256SUMS.txt'),sums);
 console.log('QA package prepared: '+files.length+' verified-input files; '+commit);

@@ -151,7 +151,7 @@ function installCommunityUiV9_(){
     if(!p.paused)body.append(make('p','community-note','ปิดโพสต์อัตโนมัติชั่วคราวก่อนแก้ไขหรือส่งใหม่ แล้วเปิดกลับเมื่อเสร็จ'));
     if(p.pollLocked||p.resultLocked)body.append(make('p','community-note','รักษาโพลและผลกิจกรรมเดิม: ไม่อนุญาตให้ลบ ส่งใหม่ หรือแก้ชุด Reaction ที่เก็บผลอยู่'));
     const input=make('textarea');input.value=p.live?.content||'';input.rows=8;input.style.width='100%';input.maxLength=2000;
-    if(p.live)body.append(field(body,'ข้อความปัจจุบัน / แก้เฉพาะใน Discord',input));
+    if(p.live)field(body,'ข้อความปัจจุบัน / แก้เฉพาะใน Discord',input);
     const emoji=make('input');emoji.placeholder='เช่น 🎯';if(p.live){field(body,'Reaction ของบอท (Unicode emoji)',emoji);body.append(make('p','muted','Reaction ของบอท: '+(p.live.ownReactions||[]).join(' ')));}
     const modal=dialog('จัดการโพสต์ — '+i.title,body);
     const labels={EDIT_TEXT:'บันทึกข้อความที่แก้',EDIT_FROM_DOC:'อัปเดตข้อความจาก Doc',REPLACE_IMAGE:'เปลี่ยนรูปจากชีต',ADD_REACTION:'เพิ่ม Reaction',REMOVE_REACTION:'ลบ Reaction ของบอท',DELETE:'ลบโพสต์',REPOST:'ส่งใหม่แทนโพสต์ที่ถูกลบ'};

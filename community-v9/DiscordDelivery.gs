@@ -666,7 +666,7 @@ function DiscordPostManagement_(d){
       if(!channel||channel.id!==r.channelId||channel.guild_id!==r.guildId||![0,5].includes(channel.type))bad('POST_MANAGEMENT_DESTINATION_CHANGED');
       const live=get(c,r),pm=r.postManagement||{},audit=Array.isArray(pm.history)?pm.history:[];
       const tracked=!!(r.pollId||r.resultJob||r.resultSpec?.poll||r.resultSpec?.emojis?.length||item.resultTarget?.joinerOccupied);
-      const allowed=pm.pending||audit.length>=10?[]:live?['EDIT_TEXT','EDIT_FROM_DOC',...(item.format!==3?['REPLACE_IMAGE']:[]),...(!tracked?['ADD_REACTION','REMOVE_REACTION','DELETE']:[])]:(!tracked&&!item.recurring&&d.canReplace(key)?['REPOST']:[]);
+      const allowed=pm.pending||audit.length>=10||JSON.stringify(r).length>30000?[]:live?['EDIT_TEXT','EDIT_FROM_DOC',...(item.format!==3?['REPLACE_IMAGE']:[]),...(!tracked?['ADD_REACTION','REMOVE_REACTION','DELETE']:[])]:(!tracked&&!item.recurring&&d.canReplace(key)?['REPOST']:[]);
       const common={state:live?'EXISTS':'DELETED',title:item.title,channelId:r.channelId,messageId:r.messageId,live,imageId:item.imageId||null,paused:c.manualReady===true,pollLocked:!!r.pollId,resultLocked:tracked,pending:pm.pending?true:false,available:allowed,history:audit.map(a=>({at:a.at,action:a.action,outcome:a.outcome,previousMessageId:a.previousMessageId,newMessageId:a.newMessageId||null,before:a.before||null,after:a.after||null}))};
       if(action==='INSPECT')return common;
       if(!allowed.includes(action))bad('POST_MANAGEMENT_NOT_SAFE');

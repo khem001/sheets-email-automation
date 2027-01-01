@@ -4,7 +4,7 @@ const root=path.resolve(__dirname,'..'),src=path.join(root,'src'),candidate=path
 const names=['DiscordCore.gs','DiscordSettings.gs','DiscordCalendar.gs','DiscordDelivery.gs','DiscordScheduler.gs','CommunityBridge.gs','DiscordAutomation.gs'];
 function composeCommunityShell_(html){
  const rep=(s,a,b)=>{if(s.split(a).length!==2)throw Error('Community shell anchor '+a.slice(0,80));return s.replace(a,()=>b);};
- html=rep(html,'SBR Email Automation — V4.24','SBR Community Manager — V9.2');
+ html=rep(html,'SBR Email Automation — V4.24','SBR Community Manager — V9.3');
  html=rep(html,'<div class="brandtext"><b>Email Automation</b><small>V4.24</small></div>','<div class="brandtext"><b>FutureSkill<br>Community Manager</b></div>');
  html=rep(html,'<nav id="nav"></nav>','<nav id="moduleNav" aria-label="เลือกโมดูล"></nav><div id="moduleDivider" class="community-divider" hidden></div><nav id="nav" aria-label="เมนูของโมดูล"></nav>');
  html=rep(html,'<div class="version">V4.24</div>','');

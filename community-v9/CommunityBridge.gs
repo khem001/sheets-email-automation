@@ -111,7 +111,7 @@ function DiscordHistoryLedger_(d){
   function compatible(old,r){
     if(!old)return;
     const pending=old.postManagement?.pending,last=r.postManagement?.history?.slice(-1)[0];
-    const replacement=old.state==='SENT'&&r.state==='SENT'&&pending?.action==='REPOST'&&pending.previousMessageId===old.messageId&&last?.action==='REPOST'&&last.outcome==='APPLIED'&&last.token===pending.token&&last.previousMessageId===old.messageId&&last.newMessageId===r.messageId&&r.postManagement.pending===null&&!old.pollId&&!old.resultJob&&/^\d{15,22}$/.test(r.messageId||'');
+    const replacement=old.state==='SENT'&&r.state==='SENT'&&pending?.action==='REPOST'&&pending.previousMessageId===old.messageId&&last?.action==='REPOST'&&last.outcome==='APPLIED'&&last.token===pending.token&&last.previousMessageId===old.messageId&&last.newMessageId===r.messageId&&r.postManagement.pending===null&&JSON.stringify(r.postManagement.history.slice(0,-1))===JSON.stringify(old.postManagement.history||[])&&!old.pollId&&!old.resultJob&&/^\d{15,22}$/.test(r.messageId||'');
     if(old.key!==r.key||['signature','pollId'].some(k=>old[k]&&old[k]!==r[k])||old.messageId&&old.messageId!==r.messageId&&!replacement||old.state==='SENT'&&r.state!=='SENT')throw Error('HISTORY_LEGACY_CONFLICT');
   }
   function read(key){
