@@ -141,6 +141,7 @@ function installCommunityUiV9_(){
     const preview=make('pre','',p.content);preview.style.whiteSpace='pre-wrap';preview.style.overflowWrap='anywhere';body.append(preview);
     if(p.imageId){if(/^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(p.imagePreview||'')){const image=make('img');image.src=p.imagePreview;image.alt='รูปโพสต์';image.style.maxWidth='100%';image.style.maxHeight='320px';body.append(image);}const link=make('a','','เปิดรูปต้นฉบับ');link.href='https://drive.google.com/file/d/'+encodeURIComponent(p.imageId)+'/view';link.target='_blank';link.rel='noopener noreferrer';body.append(link);}
     if(p.poll){body.append(make('h3','','Poll: '+p.poll.question.text));for(const answer of p.poll.answers||[])body.append(make('p','',answer.poll_media?.text||''));}
+    if(p.mentions?.length)body.append(make('p','muted','แท็กสมาชิก '+p.mentions.length+' คน: '+p.mentions.map(m=>'@'+m.username).join(', ')));
     if(p.reactions?.length)body.append(make('p','muted','Reaction: '+p.reactions.join(' ')));
     const modal=dialog(label+' — '+i.title,body);
     body.append(actionBtn('ยืนยัน'+label,async()=>{const r=await call('communityDiscordRecoveryConfirm',i.key,i.when,p.token,true);modal.close();toast(r.state==='SENT'?'ดำเนินการสำเร็จ':'สถานะ '+(states[r.state]||r.state)+(r.reason?' · '+r.reason:''));await refreshDc();}));
@@ -169,6 +170,7 @@ function installCommunityUiV9_(){
         const detail=make('div');
         detail.append(make('p','community-note',action==='DELETE'?'การลบไม่สามารถกู้ข้อความและ Reaction เดิมได้':action==='REPOST'?'ข้อความใหม่จะมี Message ID ใหม่ และไม่แท็กซ้ำอัตโนมัติ':'แก้ข้อความเดิมโดยไม่สร้างโพสต์ซ้ำ'));
         const text=make('pre','',v.content||'');text.style.whiteSpace='pre-wrap';text.style.overflowWrap='anywhere';detail.append(text);
+        if(v.mentions?.length)detail.append(make('p','muted','สมาชิกที่อ้างถึง (ไม่แจ้งเตือนซ้ำ): '+v.mentions.map(m=>'@'+m.username).join(', ')));
         if(v.emoji)detail.append(make('p','','Reaction: '+v.emoji));
         if(['REPLACE_IMAGE','REPOST'].includes(action)&&v.imageId){
           if(/^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(v.imagePreview||'')){const img=make('img');img.src=v.imagePreview;img.alt='ภาพที่ยืนยัน';img.style.maxWidth='100%';detail.append(img);}

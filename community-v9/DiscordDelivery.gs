@@ -66,7 +66,7 @@ function DiscordDelivery_(core,d){
       if(recovery){
         if(mode==='RESUME'&&(receipt.channelId!==channelId||receipt.guildId!==config.guildId||receipt.resultSpec?.reactionHours!==undefined&&receipt.resultSpec.reactionHours!==(prepared.reactionHours??24)))throw Error('RECOVERY_SOURCE_OR_DESTINATION_CHANGED');
         const token=d.hash(JSON.stringify([key,item.when,item.row,item.sheetId,item.title,item.docId,item.imageId,signature,prepared.reactionHours,receipt,mode]));
-        if(recovery.preview===true)return {mode,token,title:item.title,when:item.when,channel:item.channel,channelId,guildId:config.guildId,content:prepared.message.content,poll:prepared.poll?.poll||null,reactions:prepared.reactions||[],done:receipt?.reactionsDone||[],messageId:receipt?.messageId||null,imageId:item.imageId||null,imagePreview:prepared.image&&d.previewImage?d.previewImage(prepared.image):null};
+        if(recovery.preview===true)return {mode,token,title:item.title,when:item.when,channel:item.channel,channelId,guildId:config.guildId,content:prepared.message.content,mentions:prepared.mentions||[],poll:prepared.poll?.poll||null,reactions:prepared.reactions||[],done:receipt?.reactionsDone||[],messageId:receipt?.messageId||null,imageId:item.imageId||null,imagePreview:prepared.image&&d.previewImage?d.previewImage(prepared.image):null};
         if(recovery.confirmed!==true||recovery.token!==token)throw Error('RECOVERY_PREVIEW_CHANGED');
         if(!d.enabled(key,config))throw Error('RECOVERY_SOURCE_CHANGED');
         if(mode==='RESUME'&&(!d.verifyMain||!d.verifyMain(config,receipt,prepared)))throw Error('RECOVERY_MESSAGE_NOT_VERIFIED');
@@ -200,7 +200,7 @@ function DiscordAttachmentPrepare_(file){
 /** Only controlled error codes may leave the preparation path. */
 function DiscordSourceReason_(e){
   const code=String(e?.message||'');
-  return ['DOC_READ_FAILED','DOC_LINK_OFFSET_MISMATCH','INVALID_LINK_RUN','PAYLOAD_INVALID','INVALID_PAYLOAD','INVALID_REACTION_DURATION','IMAGE_READ_FAILED','IMAGE_SIZE_INVALID','IMAGE_SIGNATURE_INVALID','IMAGE_ATTACHMENT_INVALID'].includes(code)?code:'SOURCE_INVALID_OR_UNAVAILABLE';
+  return ['DOC_READ_FAILED','DOC_LINK_OFFSET_MISMATCH','INVALID_LINK_RUN','PAYLOAD_INVALID','INVALID_PAYLOAD','INVALID_REACTION_DURATION','IMAGE_READ_FAILED','IMAGE_SIZE_INVALID','IMAGE_SIGNATURE_INVALID','IMAGE_ATTACHMENT_INVALID','MENTION_PAYLOAD_INVALID','MENTION_USERNAME_INVALID','MENTION_LIMIT_EXCEEDED','MENTION_LOOKUP_INVALID','MENTION_USERNAME_NOT_FOUND','MENTION_USERNAME_AMBIGUOUS','MENTION_MEMBER_INVALID','MENTION_MESSAGE_TOO_LONG','MENTION_LOOKUP_FAILED','MENTION_RATE_LIMIT'].includes(code)?code:'SOURCE_INVALID_OR_UNAVAILABLE';
 }
 function discordDeliveryService_(management){
   const p=PropertiesService.getScriptProperties(),core=CommunityDiscordCore(),history=discordHistoryStore_(p);
@@ -212,7 +212,8 @@ function discordDeliveryService_(management){
     const regular=/^\/channels\/\d{15,22}(\/messages)?$/.test(path);
     const reaction=method==='put'&&/^\/channels\/\d{15,22}\/messages\/\d{15,22}\/reactions\/(?:%[0-9A-F]{2}|[0-9*])+\/@me$/i.test(path);
     const readMessage=method==='get'&&/^\/channels\/\d{15,22}\/messages\/\d{15,22}$/.test(path);
-    if(!regular&&!reaction&&!readMessage)throw Error('INVALID_PATH');
+    const memberSearch=method==='get'&&/^\/guilds\/\d{15,22}\/members\/search\?query=[a-z0-9_.]{2,32}&limit=100$/.test(path)&&path.startsWith('/guilds/'+c.guildId+'/');
+    if(!regular&&!reaction&&!readMessage&&!memberSearch)throw Error('INVALID_PATH');
     const opts={method,headers:{Authorization:'Bot '+c.token},muteHttpExceptions:true,followRedirects:false,validateHttpsCertificates:true};
     if(payload){
       if(image){opts.payload={payload_json:JSON.stringify({...payload,attachments:[{id:0,filename:image.getName()}]}),'files[0]':image};}
@@ -226,6 +227,21 @@ function discordDeliveryService_(management){
     if(retryKey&&Number.isFinite(Number(headers[retryKey])))retryAfter=Math.max(retryAfter||0,Number(headers[retryKey]));
     if(method==='get'){if(status!==200){const error=new Error('CHANNEL_PREFLIGHT_FAILED');error.status=status;error.retryAfter=retryAfter;throw error;}return body;}
     return {status,id:body.id,channelId:body.channel_id,authorId:body.author&&body.author.id,retryAfter,attachmentCount:Array.isArray(body.attachments)?body.attachments.length:0,hasPoll:!!body.poll};
+  }
+  function resolveMentions(c,message){
+    return DiscordResolveUsernames_(message,username=>{
+      if(!/^\d{15,22}$/.test(c.guildId||'')||p.getProperty('DISCORD_GUILD_ID')!==c.guildId||p.getProperty('DISCORD_BOT_TOKEN')!==c.token||p.getProperty('DISCORD_SHEET_ID')!==c.sheetId)throw Error('MENTION_LOOKUP_FAILED');
+      if(Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0)>Date.now())throw Error('MENTION_RATE_LIMIT');
+      try{return call(c,'/guilds/'+c.guildId+'/members/search?query='+encodeURIComponent(username)+'&limit=100','get');}
+      catch(e){
+        if(e.status===429){
+          const sec=e.retryAfter;
+          if(typeof sec==='number'&&Number.isFinite(sec)&&sec>0&&sec<=86400)p.setProperty('DISCORD_THROTTLE_UNTIL',String(Math.max(Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0),Date.now()+Math.max(1000,Math.ceil(sec*1000)))));
+          throw Error('MENTION_RATE_LIMIT');
+        }
+        throw Error('MENTION_LOOKUP_FAILED');
+      }
+    });
   }
   let resolved=null;
   const dependencies={
@@ -247,6 +263,7 @@ function discordDeliveryService_(management){
     channel:(c,id)=>call(c,'/channels/'+id,'get'),
     verifyMain:(c,r,prepared)=>{const msg=call(c,'/channels/'+r.channelId+'/messages/'+r.messageId,'get');return msg.id===r.messageId&&msg.channel_id===r.channelId&&msg.author?.id===c.botId&&msg.content===prepared.message.content&&(!prepared.image||msg.attachments?.length===1);},
     previewImage:blob=>{const bytes=blob.getBytes();return bytes.length<=1024*1024?'data:'+blob.getContentType()+';base64,'+Utilities.base64Encode(bytes):null;},
+    resolveMentions,
     prepare:(item,c)=>{
       let body;try{body=DocumentApp.openById(item.docId).getBody();}catch(e){throw Error('DOC_READ_FAILED');}
       let source;try{source=discordReadDocLinks_(body);}catch(e){if(e?.message==='DOC_LINK_OFFSET_MISMATCH')throw e;throw Error('DOC_READ_FAILED');}
@@ -254,6 +271,7 @@ function discordDeliveryService_(management){
       const reactionHours=Number(p.getProperty('DISCORD_REACTION_HOURS')||24);
       if(!Number.isInteger(reactionHours)||reactionHours<1||reactionHours>168)throw Error('INVALID_REACTION_DURATION');
       let out;try{out=core.payload(item,source.text,{hours,multiselect,linkRuns:source.linkRuns,guildId:c.guildId});}catch(e){if(e?.message==='INVALID_LINK_RUN')throw e;throw Error('PAYLOAD_INVALID');}
+      const resolvedMentions=resolveMentions(c,out.message);out.message=resolvedMentions.message;
       let image=null,imageHash='';
       if(out.imageId){
         let file;try{file=DriveApp.getFileById(out.imageId);}catch(e){throw Error('IMAGE_READ_FAILED');}
@@ -261,7 +279,7 @@ function discordDeliveryService_(management){
         image=attachment.blob;
         imageHash=discordDeliveryHash_(attachment.bytes);
       }
-      return {message:out.message,poll:out.poll,image,reactions:out.reactions,reactionHours,digest:discordDeliveryHash_(JSON.stringify([out.message,out.poll,imageHash,out.reactions]))};
+      return {message:out.message,poll:out.poll,image,reactions:out.reactions,reactionHours,mentions:resolvedMentions.mentions,digest:discordDeliveryHash_(JSON.stringify([out.message,out.poll,imageHash,out.reactions]))};
     },
     send:(c,id,body,image)=>call(c,'/channels/'+id+'/messages','post',body,image),
     react:(c,id,messageId,emoji)=>{if(!discordChoiceEmoji_(emoji))throw Error('INVALID_REACTION');return call(c,'/channels/'+id+'/messages/'+messageId+'/reactions/'+encodeURIComponent(emoji)+'/@me','put');}
@@ -670,7 +688,7 @@ function DiscordPostManagement_(d){
       const common={state:live?'EXISTS':'DELETED',title:item.title,channelId:r.channelId,messageId:r.messageId,live,imageId:item.imageId||null,paused:c.manualReady===true,pollLocked:!!r.pollId,resultLocked:tracked,pending:pm.pending?true:false,available:allowed,history:audit.map(a=>({at:a.at,action:a.action,outcome:a.outcome,previousMessageId:a.previousMessageId,newMessageId:a.newMessageId||null,before:a.before||null,after:a.after||null}))};
       if(action==='INSPECT')return common;
       if(!allowed.includes(action))bad('POST_MANAGEMENT_NOT_SAFE');
-      let prepared=null,payload=null,image=null,emoji=null;
+      let prepared=null,payload=null,image=null,emoji=null,mentions=[];
       if(['EDIT_FROM_DOC','REPLACE_IMAGE','REPOST'].includes(action)){
         if(item.sourceError)bad('POST_MANAGEMENT_SOURCE_INVALID');
         prepared=d.prepare(item,c);
@@ -680,6 +698,8 @@ function DiscordPostManagement_(d){
         const content=action==='EDIT_TEXT'?input.content:prepared.message.content;
         if(typeof content!=='string'||!content.trim()||content.length>2000)bad('POST_MANAGEMENT_TEXT_INVALID');
         payload={content,allowed_mentions:{parse:[]}};
+        if(action==='EDIT_TEXT'&&d.resolveMentions){const resolved=d.resolveMentions(c,payload);payload={...resolved.message,allowed_mentions:{parse:[]}};mentions=resolved.mentions;}
+        if(action==='EDIT_FROM_DOC')mentions=prepared.mentions||[];
       }
       if(action==='REPLACE_IMAGE'){
         if(!prepared.image)bad('POST_MANAGEMENT_IMAGE_REQUIRED');
@@ -688,7 +708,7 @@ function DiscordPostManagement_(d){
       if(action==='REPOST'){
         // A separate poll and tracked reactions cannot safely be reconstructed from a deleted message.
         if(prepared.poll||prepared.reactions?.length)bad('POST_MANAGEMENT_TRACKED_REPOST_UNSUPPORTED');
-        payload={...prepared.message,allowed_mentions:{parse:[]}};image=prepared.image||null;
+        payload={...prepared.message,allowed_mentions:{parse:[]}};image=prepared.image||null;mentions=prepared.mentions||[];
       }
       if(action==='ADD_REACTION'||action==='REMOVE_REACTION'){
         emoji=input.emoji;
@@ -699,7 +719,7 @@ function DiscordPostManagement_(d){
         if(exists)emoji=live.ownReactions.find(x=>normalized(x)===normalized(emoji));
       }
       const token=d.hash(JSON.stringify([key,r,action,live,item.docId,item.imageId,payload,prepared?.digest||null,emoji]));
-      const preview={...common,action,token,content:payload?.content??live?.content??'',emoji,imagePreview:image&&d.previewImage?d.previewImage(image):null};
+      const preview={...common,action,token,content:payload?.content??live?.content??'',mentions,emoji,imagePreview:image&&d.previewImage?d.previewImage(image):null};
       if(confirmation===null)return preview;
       if(confirmation!==token)bad('POST_MANAGEMENT_PREVIEW_CHANGED');
       const intent={at:d.now(),action,token,previousMessageId:r.messageId,before:live};

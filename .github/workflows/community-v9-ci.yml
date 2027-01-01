@@ -36,6 +36,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           node community-v9/discord-post-management.test.cjs
+          node community-v9/discord-username-mentions.test.cjs
           node community-v9/webhook/worker.test.mjs
           node community-v9/webhook/build-receiver.cjs
 

@@ -48,6 +48,10 @@ async function workerTests(){
  await handleDiscordRelay(request(message,'DELETE'),env,fake);assert.equal(last.opts.method,'DELETE');
  await handleDiscordRelay(request(reaction,'DELETE'),env,fake);assert.equal(last.opts.method,'DELETE');
  const prior=calls;assert.equal((await handleDiscordRelay(request(message,'DELETE','b'.repeat(64)),env,fake)).status,401);assert.equal((await handleDiscordRelay(request(post,'PATCH',key,payload),env,fake)).status,404);assert.equal(calls,prior);
+ const search='/api/v10/guilds/'+ids[1]+'/members/search?query=learner_1&limit=100';
+ await handleDiscordRelay(request(search),env,fake);assert.equal(last.url,'https://discord.com'+search);assert.equal(last.opts.method,'GET');
+ const beforeSearch=calls;for(const bad of ['/api/v10/guilds/'+ids[1]+'/members?limit=100','/api/v10/guilds/'+ids[1]+'/members/search?query=&limit=100','/api/v10/guilds/'+ids[1]+'/members/search?query=learner_1&limit=1000',search+'&after='+ids[2]])assert.equal((await handleDiscordRelay(request(bad),env,fake)).status,404);
+ assert.equal((await handleDiscordRelay(request(search,'POST',key,payload),env,fake)).status,404);assert.equal(calls,beforeSearch);
  const voters='/api/v10/channels/'+ids[2]+'/polls/'+ids[3]+'/answers/1?limit=100&after='+ids[4];await handleDiscordRelay(request(voters),env,fake);assert.ok(last.url.endsWith('after='+ids[4]));
  assert.equal((await handleDiscordRelay(request('/api/v10'+route),env,async()=>new Response(null,{status:302,headers:{Location:'https://evil.invalid'}}))).status,502);
  assert.equal((await handleDiscordRelay(request(post,'POST',key,payload),env,async()=>{throw Error('uncertain');})).status,502);

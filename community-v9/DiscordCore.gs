@@ -129,3 +129,44 @@ function discordFormatLinks_(source,runs,guildId){
 function discordChoiceEmoji_(s){
   return /^(?:\p{Regional_Indicator}{1,2}|[0-9#*]\uFE0F?\u20E3|\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)$/u.test(s);
 }
+
+
+/** Resolve only explicitly written modern @usernames against exact member usernames.
+ * Runs after link formatting; never changes link/code/email text or guesses display names.
+ * Search results are transient, deduplicated per message and not persisted as a member list.
+ */
+function DiscordResolveUsernames_(message,search){
+  const content=message?.content;
+  if(typeof content!=='string'||!message.allowed_mentions||!Array.isArray(message.allowed_mentions.parse))throw Error('MENTION_PAYLOAD_INVALID');
+  const protectedParts=/\x60{3}[\s\S]*?(?:\x60{3}|$)|\x60[^\x60\r\n]*\x60|<(?:https?:\/\/[^\s<>]+|[@#!&][!&]?\d{15,22})>|\[(?:\\.|[^\]\\\r\n])+\]\((?:<https?:\/\/[^\s<>]+>|https?:\/\/(?:[^\s()<>]+|\([^()\s]*\))+)\)|https?:\/\/[^\s<>]+|[\p{L}\p{N}_.%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}|\\@[\p{L}\p{N}_.]+/giu;
+  const spans=Array.from(content.matchAll(protectedParts),m=>[m.index,m.index+m[0].length]);
+  const targets=[];
+  for(const m of content.matchAll(/(?<![\p{L}\p{N}_.@/\\<])@([\p{L}\p{N}_.]+)/gu)){
+    if(spans.some(([a,b])=>m.index<b&&m.index+m[0].length>a))continue;
+    const username=m[1].toLowerCase();
+    if(username==='everyone'||username==='here')continue;
+    if(!/^[a-z0-9_.]{2,32}$/.test(username)||username.includes('..'))throw Error('MENTION_USERNAME_INVALID');
+    targets.push({start:m.index,end:m.index+m[0].length,username});
+  }
+  if(!targets.length)return {message,mentions:[]};
+  const names=[...new Set(targets.map(t=>t.username))];
+  if(names.length>20||targets.length>100)throw Error('MENTION_LIMIT_EXCEEDED');
+  const byName=new Map();
+  for(const username of names){
+    const rows=search(username);
+    if(!Array.isArray(rows)||rows.length>100)throw Error('MENTION_LOOKUP_INVALID');
+    // The Discord search endpoint also matches nickname/prefix. Neither is sufficient.
+    const matches=rows.filter(m=>typeof m?.user?.username==='string'&&m.user.username===username);
+    if(!matches.length)throw Error('MENTION_USERNAME_NOT_FOUND');
+    if(matches.length!==1)throw Error('MENTION_USERNAME_AMBIGUOUS');
+    const user=matches[0].user;
+    if(!/^\d{15,22}$/.test(user.id||'')||typeof user.id!=='string'||user.bot===true||matches[0].pending===true)throw Error('MENTION_MEMBER_INVALID');
+    byName.set(username,user.id);
+  }
+  if(new Set(byName.values()).size!==byName.size)throw Error('MENTION_USERNAME_AMBIGUOUS');
+  let text=content;
+  for(const t of targets.slice().reverse())text=text.slice(0,t.start)+'<@'+byName.get(t.username)+'>'+text.slice(t.end);
+  if(text.length>2000)throw Error('MENTION_MESSAGE_TOO_LONG');
+  const mentions=names.map(username=>({username,id:byName.get(username)}));
+  return {message:{...message,content:text,allowed_mentions:{parse:message.allowed_mentions.parse.filter(x=>x==='everyone'),users:mentions.map(x=>x.id)}},mentions};
+}

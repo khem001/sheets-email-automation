@@ -5,7 +5,8 @@ const allow={
     "CommunityDiscordCore",
     "discordRoomMention_",
     "discordFormatLinks_",
-    "discordChoiceEmoji_"
+    "discordChoiceEmoji_",
+    "DiscordResolveUsernames_"
   ],
   "DiscordSettings.gs": [
     "DiscordRelayTransport_",

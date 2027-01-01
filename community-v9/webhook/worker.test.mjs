@@ -26,4 +26,10 @@ assert.equal((await handleDiscordRelay(managementRequest(reaction,'DELETE'),env,
 assert.equal((await handleDiscordRelay(managementRequest(msg+'/reactions/'+encodeURIComponent('🎯')+'/123456789012345680','DELETE'),env,upstream)).status,404);
 assert.equal((await handleDiscordRelay(managementRequest('/api/v10/users/@me','PATCH','{}'),env,upstream)).status,404);
 assert.equal(managementCalls,3);
+const memberRoute='/api/v10/guilds/123456789012345678/members/search?query=learner_1&limit=100';
+let memberCalls=0;const memberUpstream=async(u,o)=>{memberCalls++;assert.equal(u,'https://discord.com'+memberRoute);assert.equal(o.method,'GET');return Response.json([]);};
+assert.equal((await handleDiscordRelay(managementRequest(memberRoute,'GET'),env,memberUpstream)).status,200);
+assert.equal((await handleDiscordRelay(managementRequest(memberRoute.replace('limit=100','limit=1000'),'GET'),env,memberUpstream)).status,404);
+assert.equal((await handleDiscordRelay(managementRequest(memberRoute,'POST','{}'),env,memberUpstream)).status,404);
+assert.equal(memberCalls,1);
 console.log('PASS webhook Worker HMAC, redirects, sync, failure, relay auth and narrow management routes');
