@@ -106,6 +106,8 @@ function installCommunityUiV9_(){
       row(card,'Reaction',(s.reaction?.hours||24)+' ชั่วโมงก่อนเก็บผล',btn('จัดการ',pollModal));
     }
   }
+
+  style.textContent+= '.community-post-table table{min-width:475px;table-layout:auto}.community-post-table td,.community-post-table th{padding:10px 8px;vertical-align:middle}.community-post-table td:nth-child(2){min-width:140px;width:100%;white-space:normal;overflow-wrap:anywhere}.community-post-table th:nth-child(3),.community-post-table th:nth-child(4),.community-post-table th:nth-child(5),.community-post-time{white-space:nowrap}.community-post-table .community-post-toggle,.community-post-table .community-post-actions{text-align:center}.community-post-toggle input{margin:0;vertical-align:middle}.community-post-topic b{display:block;font-weight:600;font-size:13px;line-height:1.5}.community-post-topic small,.community-post-time small,.community-post-issue{display:block;font-size:11px;line-height:1.4;margin-top:3px}.community-post-state{font-size:12px;white-space:nowrap}.community-post-state.sent{color:var(--green)}.community-post-issue{color:var(--muted);white-space:normal;max-width:140px}.community-post-more{min-width:40px;min-height:36px;padding:4px 10px;font-size:22px;line-height:1}.community-post-summary{padding:12px 14px;border:1px solid var(--line);border-radius:9px;margin:0 0 12px;line-height:1.5}.community-post-summary span{display:block;margin-top:3px}.community-post-actionlist{display:grid;gap:7px;margin:8px 0 12px}.community-post-actionlist button,.community-post-link{display:block;text-align:left;width:100%;box-sizing:border-box;min-height:40px;padding:10px 12px;line-height:1.4;border-radius:7px}.community-post-link{border:1px solid var(--line);color:var(--ink);text-decoration:none}.community-post-details{border-top:1px solid var(--line);padding:10px 0}.community-post-details>summary{cursor:pointer;font-weight:600;padding:3px 0}.community-post-detailbody{padding:8px 0 0}.community-post-detailbody p{margin:4px 0 8px}.community-post-danger{color:#b42318!important}.community-post-menu textarea{resize:vertical;box-sizing:border-box}.community-post-menu .community-field{margin:7px 0}.community-post-menu .community-post-actionlist:last-child{margin-bottom:0}@media(max-width:600px){.community-post-table table{min-width:435px}.community-post-table td,.community-post-table th{padding:8px 5px}.community-post-table td:nth-child(2){min-width:115px}.community-post-more{min-width:34px}.community-post-state{font-size:11px}}';
   function table(parent,head){const scroll=make('div','community-table'),t=make('table'),h=make('thead'),r=make('tr'),b=make('tbody');for(const x of head)r.append(make('th','',x));h.append(r);t.append(h,b);scroll.append(t);parent.append(scroll);return b;}
   let postFilter={q:'',room:'',state:''};
   function renderCalendar(view,data){
@@ -147,16 +149,19 @@ function installCommunityUiV9_(){
     const p=await call('communityDiscordManagePreview',i.key,'INSPECT',{});
     if(!p||p.state==='BUSY')throw Error('ระบบกำลังทำงาน กรุณาลองใหม่');
     const body=make('div'),status=p.pending?'มีการจัดการที่ยังยืนยันผลไม่ได้ ต้องตรวจสอบก่อน':p.state==='DELETED'?'ไม่พบโพสต์เดิมใน Discord':'พบโพสต์เดิมใน Discord';
-    body.append(make('p','muted',status+' · Message ID '+p.messageId));
+    body.classList.add('community-post-menu');body.append(make('p','community-post-summary',status));
     if(!p.paused)body.append(make('p','community-note','ปิดโพสต์อัตโนมัติชั่วคราวก่อนแก้ไขหรือส่งใหม่ แล้วเปิดกลับเมื่อเสร็จ'));
     if(p.pollLocked||p.resultLocked)body.append(make('p','community-note','รักษาโพลและผลกิจกรรมเดิม: ไม่อนุญาตให้ลบ ส่งใหม่ หรือแก้ชุด Reaction ที่เก็บผลอยู่'));
     const input=make('textarea');input.value=p.live?.content||'';input.rows=8;input.style.width='100%';input.maxLength=2000;
-    if(p.live)field(body,'ข้อความปัจจุบัน / แก้เฉพาะใน Discord',input);
-    const emoji=make('input');emoji.placeholder='เช่น 🎯';if(p.live){field(body,'Reaction ของบอท (Unicode emoji)',emoji);body.append(make('p','muted','Reaction ของบอท: '+(p.live.ownReactions||[]).join(' ')));}
+    const emoji=make('input');emoji.placeholder='เช่น 🎯';
+    const sections={};
+    const groups=[['เนื้อหา',['EDIT_TEXT','EDIT_FROM_DOC']],['รูปภาพ',['REPLACE_IMAGE']],['Reaction',['ADD_REACTION','REMOVE_REACTION']],['ส่งใหม่',['REPOST']],['ลบโพสต์',['DELETE']]];
+    if(p.paused)for(const [title,actions] of groups){const allowed=actions.filter(a=>p.available?.includes(a));if(!allowed.length)continue;const block=make('details','community-post-details');block.append(make('summary','',title));const inner=make('div','community-post-detailbody');block.append(inner);body.append(block);if(title==='เนื้อหา'){block.open=true;if(allowed.includes('EDIT_TEXT'))field(inner,'ข้อความปัจจุบัน / แก้เฉพาะใน Discord',input);}if(title==='Reaction'){field(inner,'Reaction ของบอท',emoji);inner.append(make('p','muted','Reaction ของบอท: '+(p.live?.ownReactions||[]).join(' ')));}const controls=make('div','community-post-actionlist');inner.append(controls);for(const a of allowed)sections[a]=controls;}
     const modal=dialog('จัดการโพสต์ — '+i.title,body);
     const labels={EDIT_TEXT:'บันทึกข้อความที่แก้',EDIT_FROM_DOC:'อัปเดตข้อความจาก Doc',REPLACE_IMAGE:'เปลี่ยนรูปจากชีต',ADD_REACTION:'เพิ่ม Reaction',REMOVE_REACTION:'ลบ Reaction ของบอท',DELETE:'ลบโพสต์',REPOST:'ส่งใหม่แทนโพสต์ที่ถูกลบ'};
     if(p.paused)for(const action of p.available||[]){
-      body.append(actionBtn(labels[action],async()=>{
+      if(!sections[action])continue;
+      const control=actionBtn(labels[action],async()=>{
         const data=action==='EDIT_TEXT'?{content:input.value}:['ADD_REACTION','REMOVE_REACTION'].includes(action)?{emoji:emoji.value.trim()}:{};
         const v=await call('communityDiscordManagePreview',i.key,action,data);
         if(!v?.token)throw Error('ยังไม่สามารถยืนยันรายการได้');
@@ -175,22 +180,66 @@ function installCommunityUiV9_(){
           if(out?.state!=='APPLIED')throw Error('ยังยืนยันผลไม่ได้ ห้ามส่งซ้ำ');
           confirm.close();toast('จัดการโพสต์สำเร็จ');await refreshDc();
         }));
-      },'secondary'));
+      },action==='DELETE'?'secondary community-post-danger':'secondary');sections[action].append(control);
     }
+    const history=make('details','community-post-details');history.append(make('summary','','ประวัติและข้อมูลโพสต์'));const historyBody=make('div','community-post-detailbody');historyBody.append(make('p','muted','Message ID '+p.messageId));history.append(historyBody);body.append(history);
     if(p.history?.length){
-      body.append(make('h3','','ประวัติการจัดการ'));
       for(const h of p.history.slice().reverse()){
         const row=make('details');row.append(make('summary','',date(h.at)+' · '+(labels[h.action]||h.action)+' · '+h.outcome));
-        const pre=make('pre','',JSON.stringify({ก่อน:h.before,หลัง:h.after,ข้อความเดิม:h.previousMessageId,ข้อความใหม่:h.newMessageId},null,2));pre.style.whiteSpace='pre-wrap';pre.style.overflowWrap='anywhere';row.append(pre);body.append(row);
+        const pre=make('pre','',JSON.stringify({ก่อน:h.before,หลัง:h.after,ข้อความเดิม:h.previousMessageId,ข้อความใหม่:h.newMessageId},null,2));pre.style.whiteSpace='pre-wrap';pre.style.overflowWrap='anywhere';row.append(pre);historyBody.append(row);
       }
     }
   }
+  async function showActivityResult(i){const r=await call('communityDiscordReadActivityResult',i.key);const body=make('div');if(r.status==='WAITING')body.append(make('p','muted','ยังไม่ถึงเวลาสรุปผล หรือโพลยังนับไม่เสร็จ'));else if(r.status==='NOT_APPLICABLE')body.append(make('p','muted','โพสต์นี้ไม่มีตัวเลือกโหวต'));else if(r.status==='READY'){body.append(make('h2','',String(r.participants)+' คน'),make('p','muted','Reaction '+r.reactionParticipants+' · Poll '+r.pollParticipants+' · ซ้ำ '+r.overlap),make('p','muted','ช่องเป้าหมาย '+r.tab+'!'+r.target.joiner),make('p','muted',r.source==='STORED'?'ใช้ผลที่เก็บไว้ ณ '+date(r.observedAt)+' · ไม่เรียก Discord ซ้ำ':'อ่านผลจาก Discord ล่าสุด'));const b=table(body,['ตัวเลือก','Reaction','Poll']);for(const x of r.reactions){const tr=make('tr'),a=r.answers.find(y=>y.emoji.replace(/\uFE0F/g,'')===x.emoji.replace(/\uFE0F/g,''));for(const v of [x.emoji+(a?' '+a.text:''),String(x.count),a?String(a.count):'—'])tr.append(make('td','',v));b.append(tr);}}else throw Error('ยังอ่านผลไม่ได้');if(r.status==='READY'&&r.target.kind==='SBR_TABLE'){body.append(make('p','muted','ผลอัตโนมัติจะจัดเก็บในช่องผลกิจกรรม '+r.target.joiner+' ของไฟล์ SBR Discord เมื่อเก็บผลครบ'));}else if(r.status==='READY'&&!r.target.joinerOccupied){const qa=field(body,'ลิงก์ชีตสำเนาที่เชื่อมอยู่ (QA เท่านั้น)',make('input'));qa.placeholder='https://docs.google.com/spreadsheets/d/...';const msg=make('p','muted','ต้องหยุดการโพสต์ก่อนบันทึก · เขียนเฉพาะผู้ร่วมเล่น · ไม่เขียน Verified หรือสูตร');body.append(msg);const save=actionBtn('ยืนยันบันทึกลงชีตสำเนา',async()=>{const id=sheetId(qa.value),expected={participants:r.participants,when:r.when,sheetId:r.sheetId,tab:r.tab,joiner:r.target.joiner,verified:r.target.verified,percent:r.target.percent,snapshotId:r.snapshotId||null};const out=await call('communityDiscordSaveActivityQa',i.key,id,expected,true);if(out.status!=='SAVED')throw Error('ยังยืนยันการบันทึกไม่ได้');save.remove();qa.disabled=true;msg.textContent='บันทึกและตรวจสอบแล้ว '+out.tab+'!'+out.cell+' = '+out.participants;toast('บันทึกยอดผู้ร่วมเล่นแล้ว');await refreshDc();});body.append(save);}else if(r.status==='READY')body.append(make('p','muted','ช่องผู้ร่วมเล่นมีข้อมูลเดิมแล้ว · ไม่เขียนทับ'));dialog('ผลกิจกรรม — '+i.title,body);}
+
+  const postFormat=i=>({1:'ข้อความ + รูป',2:'ข้อความ + รูป + โพล',3:'ข้อความ'})[i.format]||'—';
+  const postIssue=i=>i.managementState==='DELETED'?'โพสต์ถูกลบแล้ว':i.managementState==='UNCERTAIN'?'รอตรวจสอบการจัดการ':i.sourceError?({MISSING_IMAGE_LINK:'ยังไม่มีลิงก์รูป',INVALID_IMAGE_LINK:'ลิงก์รูปไม่ถูกต้อง',CHECKBOX_REQUIRED:'ยังไม่ได้ตั้ง Checkbox',MULTIPLE_FILE_LINKS:'มีลิงก์มากกว่าหนึ่งไฟล์'}[i.sourceError]||'ข้อมูลไม่พร้อม'):i.reason?'ต้องตรวจสอบรายละเอียด':null;
+  const validMessage=i=>typeof i.messageUrl==='string'&&/^https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+$/.test(i.messageUrl);
+  const resultAvailable=i=>i.channel==='ACTIVITY'&&i.state==='SENT'&&i.resultTarget?.status==='READY';
+  function postLink(label,url){const link=make('a','community-post-link',label);link.href=url;link.target='_blank';link.rel='noopener noreferrer';return link;}
+  function postStatus(cell,i){
+    cell.replaceChildren(make('span','community-post-state'+(i.state==='SENT'?' sent':''),states[i.state]||'ต้องตรวจสอบ'));
+    const issue=postIssue(i);if(issue)cell.append(make('small','community-post-issue',issue));
+  }
+  function postActions(i){
+    const body=make('div','community-post-menu');
+    const summary=make('div','community-post-summary');
+    summary.append(make('b','',states[i.state]||'ต้องตรวจสอบ'),make('span','muted',date(i.when)+' · '+(roleNames[i.channel]||i.channel)+' · '+postFormat(i)));
+    body.append(summary);
+    const list=make('div','community-post-actionlist');body.append(list);
+    const modal=dialog(i.title,body);
+    const open=(label,fn)=>list.append(actionBtn(label,async()=>{modal.close();await fn();},'secondary'));
+    if(i.state==='SENT'&&validMessage(i))open('แก้ไข / จัดการโพสต์',()=>managePost(i));
+    if(validMessage(i))list.append(postLink('เปิดโพสต์ใน Discord',i.messageUrl));
+    if(i.recovery)open(i.recovery==='RESUME'?'ดำเนินการต่อ':i.recovery==='MISSED'?'ส่งรายการที่เลยเวลา':'ลองส่งใหม่',()=>recoveryModal(i));
+    if(resultAvailable(i))open(i.resultJob?.state==='READY'?'ดูผลกิจกรรม':'อ่านผลกิจกรรม',()=>showActivityResult(i));
+    if(i.sheetId)list.append(postLink(i.state==='PENDING'?'แก้กำหนดการในชีต':'เปิดชีตบอท','https://docs.google.com/spreadsheets/d/'+encodeURIComponent(i.sheetId)+'/edit'));
+    if(!list.children.length)list.append(make('p','muted','ไม่มีคำสั่งเพิ่มเติม'));
+    const details=make('details','community-post-details');details.append(make('summary','','รายละเอียด'));
+    const info=make('div','community-post-detailbody');
+    if(i.recurring)info.append(make('p','muted','Welcome รายวัน · ใช้ Checkbox เดียวกันทุกวัน'));
+    if(i.sourceError)info.append(make('p','muted','ข้อมูลไม่พร้อม: '+(postIssue(i)||i.sourceError)+' ('+i.sourceError+')'));
+    if(i.reason)info.append(make('p','muted','เหตุผล: '+i.reason));
+    if(i.managementState)info.append(make('p','muted',postIssue(i)));
+    if(i.resultTarget){const t=i.resultTarget;info.append(make('p','muted',t.status==='READY'?'ช่องผล: '+t.joiner+(t.kind==='SBR_TABLE'?'':' / '+t.verified+' / '+t.percent)+(t.joinerOccupied?' · มีผลเดิม':''):'ช่องผล: ต้องตรวจสอบ'));}
+    if(i.resultJob){const j=i.resultJob;info.append(make('p','muted',j.state==='READY'?'ผลที่เก็บอัตโนมัติ: '+j.participants+' คน · '+date(j.observedAt):j.state==='REVIEW'?'ผลกิจกรรม: ต้องตรวจสอบ':'กำหนดเก็บผล: '+date(j.nextAt)));}
+    if(!info.children.length)info.append(make('p','muted','ไม่มีรายละเอียดเพิ่มเติม'));
+    details.append(info);body.append(details);
+  }
   function renderPostRows(body,items,view){
-    const b=table(body,['วันที่ / เวลา','ชื่อโพสต์','ห้อง','รูปแบบ','โพสต์ตามเวลา','สถานะ']);
-    if(!items.length){const tr=make('tr'),td=make('td','empty','ไม่มีรายการ');td.colSpan=6;tr.append(td);b.append(tr);}
-    for(const i of items){const tr=make('tr'),topic=make('td'),toggleCell=make('td'),toggle=make('input');topic.append(make('b','',i.title));if(view==='dcPosts'){if(i.state==='SENT'&&i.messageUrl)topic.append(actionBtn('จัดการโพสต์',()=>managePost(i),'secondary'));if(i.managementState)topic.append(make('div','muted',i.managementState==='DELETED'?'โพสต์ถูกลบแล้ว':'การจัดการรอตรวจสอบ'));if(i.reason)topic.append(make('div','muted',i.reason));if(i.messageUrl&&/^https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+$/.test(i.messageUrl)){const link=make('a','','ดูโพสต์');link.href=i.messageUrl;link.target='_blank';link.rel='noopener noreferrer';topic.append(link);}if(i.recovery)topic.append(actionBtn(i.recovery==='RESUME'?'ดำเนินการต่อ':i.recovery==='MISSED'?'ส่งรายการที่เลยเวลา':'ลองส่งใหม่',()=>recoveryModal(i),'secondary'));else if(i.state==='PENDING'&&i.sheetId){const link=make('a','','แก้เวลาในชีต');link.href='https://docs.google.com/spreadsheets/d/'+encodeURIComponent(i.sheetId)+'/edit';link.target='_blank';link.rel='noopener noreferrer';topic.append(link);}}if(i.recurring)topic.append(make('div','muted','Welcome รายวัน · Checkbox เดียวกันทุกวัน'));if(i.sourceError)topic.append(make('div','muted','ข้อมูลไม่พร้อม: '+({MISSING_IMAGE_LINK:'ยังไม่มีลิงก์รูป',INVALID_IMAGE_LINK:'ลิงก์รูปไม่ถูกต้อง',CHECKBOX_REQUIRED:'ยังไม่ได้ตั้ง Checkbox',MULTIPLE_FILE_LINKS:'มีลิงก์มากกว่าหนึ่งไฟล์'}[i.sourceError]||i.sourceError)));if(i.resultTarget){const t=i.resultTarget;topic.append(make('div','muted',t.status==='READY'?'ช่องผล: '+t.joiner+(t.kind==='SBR_TABLE'?'':' / '+t.verified+' / '+t.percent)+(t.joinerOccupied?' · มีผลเดิม':''):'ช่องผล: ต้องตรวจสอบ'));}if(i.resultJob){const j=i.resultJob;topic.append(make('div','muted',j.state==='READY'?'ผลที่เก็บอัตโนมัติ: '+j.participants+' คน · '+date(j.observedAt):j.state==='REVIEW'?'ผลกิจกรรม: ต้องตรวจสอบ': 'กำหนดเก็บผล: '+date(j.nextAt)));}if(i.channel==='ACTIVITY'&&i.state==='SENT'&&i.resultTarget?.status==='READY'){topic.append(actionBtn(i.resultJob?.state==='READY'?'ดูผลที่เก็บไว้':'อ่านผลกิจกรรม',async()=>{const r=await call('communityDiscordReadActivityResult',i.key);const body=make('div');if(r.status==='WAITING')body.append(make('p','muted','ยังไม่ถึงเวลาสรุปผล หรือโพลยังนับไม่เสร็จ'));else if(r.status==='NOT_APPLICABLE')body.append(make('p','muted','โพสต์นี้ไม่มีตัวเลือกโหวต'));else if(r.status==='READY'){body.append(make('h2','',String(r.participants)+' คน'),make('p','muted','Reaction '+r.reactionParticipants+' · Poll '+r.pollParticipants+' · ซ้ำ '+r.overlap),make('p','muted','ช่องเป้าหมาย '+r.tab+'!'+r.target.joiner),make('p','muted',r.source==='STORED'?'ใช้ผลที่เก็บไว้ ณ '+date(r.observedAt)+' · ไม่เรียก Discord ซ้ำ':'อ่านผลจาก Discord ล่าสุด'));const b=table(body,['ตัวเลือก','Reaction','Poll']);for(const x of r.reactions){const tr=make('tr'),a=r.answers.find(y=>y.emoji.replace(/\uFE0F/g,'')===x.emoji.replace(/\uFE0F/g,''));for(const v of [x.emoji+(a?' '+a.text:''),String(x.count),a?String(a.count):'—'])tr.append(make('td','',v));b.append(tr);}}else throw Error('ยังอ่านผลไม่ได้');if(r.status==='READY'&&r.target.kind==='SBR_TABLE'){body.append(make('p','muted','ผลอัตโนมัติจะจัดเก็บในคอลัมน์ K ของไฟล์ SBR Discord เมื่อเก็บผลครบ'));}else if(r.status==='READY'&&!r.target.joinerOccupied){const qa=field(body,'ลิงก์ชีตสำเนาที่เชื่อมอยู่ (QA เท่านั้น)',make('input'));qa.placeholder='https://docs.google.com/spreadsheets/d/...';const msg=make('p','muted','ต้องหยุดการโพสต์ก่อนบันทึก · เขียนเฉพาะผู้ร่วมเล่น · ไม่เขียน Verified หรือสูตร');body.append(msg);const save=actionBtn('ยืนยันบันทึกลงชีตสำเนา',async()=>{const id=sheetId(qa.value),expected={participants:r.participants,when:r.when,sheetId:r.sheetId,tab:r.tab,joiner:r.target.joiner,verified:r.target.verified,percent:r.target.percent,snapshotId:r.snapshotId||null};const out=await call('communityDiscordSaveActivityQa',i.key,id,expected,true);if(out.status!=='SAVED')throw Error('ยังยืนยันการบันทึกไม่ได้');save.remove();qa.disabled=true;msg.textContent='บันทึกและตรวจสอบแล้ว '+out.tab+'!'+out.cell+' = '+out.participants;toast('บันทึกยอดผู้ร่วมเล่นแล้ว');await refreshDc();});body.append(save);}else if(r.status==='READY')body.append(make('p','muted','ช่องผู้ร่วมเล่นมีข้อมูลเดิมแล้ว · ไม่เขียนทับ'));dialog('ผลกิจกรรม — '+i.title,body);}));}toggle.type='checkbox';toggle.checked=i.enabled;toggle.disabled=i.locked;toggle.setAttribute('aria-label','เปิดโพสต์ '+i.title);
-      toggle.onchange=()=>{const next=toggle.checked;toggle.checked=i.enabled;run(toggle,async()=>{const r=await call('discordSetPostEnabled',i.key,next);i.enabled=r.enabled;toggle.checked=i.enabled;if(r.state){i.state=r.state;tr.lastElementChild.textContent=states[r.state]||'ต้องตรวจสอบ';}if(r.postingPaused)err('บันทึกแล้ว แต่หยุดการโพสต์ชั่วคราวเพื่อตรวจ Trigger');else toast('บันทึกแล้ว');if(i.recurring)await load(true);});};
-      toggleCell.append(toggle);tr.append(make('td','',date(i.when)),topic,make('td','',roleNames[i.channel]||i.channel),make('td','',({1:'Copy + Pic',2:'Copy + Pic + Poll',3:'Copy'})[i.format]||'—'),toggleCell,make('td','',states[i.state]||'ต้องตรวจสอบ'));b.append(tr);}
+    const b=table(body,['วันที่ / เวลา','โพสต์','เปิดใช้งาน','สถานะ','จัดการ']);
+    b.closest('.community-table').classList.add('community-post-table');
+    if(!items.length){const tr=make('tr'),td=make('td','empty','ไม่มีรายการ');td.colSpan=5;tr.append(td);b.append(tr);}
+    for(const i of items){
+      const tr=make('tr'),topic=make('td','community-post-topic'),toggleCell=make('td','community-post-toggle'),toggle=make('input'),statusCell=make('td','community-post-status'),actions=make('td','community-post-actions'),time=make('td','community-post-time');
+      const when=new Date(i.when);time.append(make('span','',Number.isFinite(i.when)?when.toLocaleDateString('th-TH',{timeZone:'Asia/Bangkok',day:'numeric',month:'short'}):'—'),make('small','muted',Number.isFinite(i.when)?when.toLocaleTimeString('th-TH',{timeZone:'Asia/Bangkok',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):''));
+      topic.append(make('b','',i.title),make('small','muted',(roleNames[i.channel]||i.channel)+' · '+postFormat(i)));
+      toggle.type='checkbox';toggle.checked=i.enabled;toggle.disabled=i.locked;toggle.setAttribute('aria-label','เปิดโพสต์ '+i.title);
+      toggle.onchange=()=>{const next=toggle.checked;toggle.checked=i.enabled;run(toggle,async()=>{const r=await call('discordSetPostEnabled',i.key,next);i.enabled=r.enabled;toggle.checked=i.enabled;if(r.state){i.state=r.state;postStatus(statusCell,i);}if(r.postingPaused)err('บันทึกแล้ว แต่หยุดการโพสต์ชั่วคราวเพื่อตรวจ Trigger');else toast('บันทึกแล้ว');if(i.recurring)await load(true);});};
+      toggleCell.append(toggle);postStatus(statusCell,i);
+      const manage=btn('⋯',()=>postActions(i),'secondary community-post-more');manage.setAttribute('aria-label','จัดการโพสต์ '+i.title);manage.title='จัดการโพสต์';actions.append(manage);
+      tr.append(time,topic,toggleCell,statusCell,actions);b.append(tr);
+    }
   }
   function renderHistory(data){const root=sections.dcHistory,body=make('article','panel');root.replaceChildren(body);body.append(make('h2','','ประวัติการทำงาน'),make('p','muted',`แสดง ${data.items.length} จาก ${data.total} หลักฐาน`));const b=table(body,['เวลา','สถานะ','Message ID','Poll ID','ผลกิจกรรม']);for(const i of data.items){const tr=make('tr');for(const v of [date(i.updatedAt),states[i.state]||'ต้องตรวจสอบ',i.messageId||'—',i.pollId||'—',i.resultJob?.state==='READY'?String(i.resultJob.participants)+' คน':i.resultJob?.state||'—'])tr.append(make('td','',v));b.append(tr);}}
   async function loadCommunity(force=false,quiet=false){
