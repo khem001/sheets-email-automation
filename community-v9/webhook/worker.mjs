@@ -13,6 +13,7 @@ const getRoutes=[
   new RegExp('^'+channel+'/polls/'+snow+'/answers/\\d{1,3}\\?limit=100(?:&after='+snow+')?$')
 ];
 const postRoute=new RegExp('^'+channel+'/messages$');
+const manageMessageRoute=new RegExp('^'+message+'$');
 const reactionRoute=new RegExp('^'+message+'/reactions/'+emoji+'/@me$');
 const reply=(status,code)=>Response.json({code,message:'SBR Discord Relay'},{status,headers:{'Cache-Control':'no-store'}});
 function equal(a,b){if(typeof a!=='string'||typeof b!=='string'||!(/^[a-f0-9]{64}$/.test(a)&&/^[a-f0-9]{64}$/.test(b)))return false;let diff=0;for(let i=0;i<64;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;}
@@ -22,13 +23,13 @@ export async function handleDiscordRelay(request,env,send=fetch){
   if(!url.pathname.startsWith('/api/v10/'))return reply(404,'RELAY_ROUTE_DENIED');
   const route=url.pathname.slice('/api/v10'.length)+url.search;
   const method=request.method;
-  const allowed=method==='GET'?getRoutes.some(r=>r.test(route)):method==='POST'?postRoute.test(route):method==='PUT'?reactionRoute.test(route):false;
+  const allowed=method==='GET'?getRoutes.some(r=>r.test(route)):method==='POST'?postRoute.test(route):method==='PUT'?reactionRoute.test(route):method==='PATCH'?manageMessageRoute.test(route):method==='DELETE'?(manageMessageRoute.test(route)||reactionRoute.test(route)):false;
   if(!allowed||route.length>1024)return reply(404,'RELAY_ROUTE_DENIED');
   const auth=request.headers.get('Authorization')||'';
   if(!/^Bot [A-Za-z0-9_.-]{30,256}$/.test(auth))return reply(401,'RELAY_BOT_AUTH_REQUIRED');
   const headers=new Headers({Authorization:auth,'User-Agent':'DiscordBot (https://github.com/khem001/sheets-email-automation, 9.2)'});
   let body;
-  if(method==='POST'){
+  if(method==='POST'||method==='PATCH'){
     const type=request.headers.get('Content-Type')||'';
     if(!/^application\/json(?:;.*)?$/i.test(type)&&!/^multipart\/form-data;\s*boundary=.+$/i.test(type))return reply(415,'RELAY_CONTENT_TYPE');
     const max=10*1024*1024;

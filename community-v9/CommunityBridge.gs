@@ -56,7 +56,7 @@ function CommunityDiscordReadModel_(d){
       return {connected:true,tab:data.tab,errors:data.errors,items:data.items.map(i=>{
         const raw=parse(p[d.receiptKey(i.key)]),r=receipt(p[d.receiptKey(i.key)]);
         const recovery=typeof DiscordRecoveryMode_==='function'?DiscordRecoveryMode_(i,r?raw:null,Date.now()):null;
-        return {recovery,reason:r?.reason||null,messageUrl:r?.messageId&&isId(raw.guildId)&&r.channelId?'https://discord.com/channels/'+raw.guildId+'/'+r.channelId+'/'+r.messageId:null,sheetId:get(p,'DISCORD_SHEET_ID'),key:i.key,when:i.when,channel:i.channel,format:i.format,title:i.title,enabled:i.enabled,state:r?r.state:i.deliveryEvidence||i.sourceError?'REVIEW_REQUIRED':i.table&&!i.enabled?'CANCELLED':'PENDING',locked:!!(r&&(r.messageId||r.pollId||['SENT','SENDING','PARTIAL','REVIEW_REQUIRED','REJECTED','EXPIRED'].includes(r.state))||!r&&i.deliveryEvidence),sourceError:i.sourceError||null,recurring:i.recurring===true,resultTarget:i.channel==='ACTIVITY'&&i.resultTarget?i.resultTarget:null,resultJob:i.channel==='ACTIVITY'&&r?r.resultJob:null};
+        return {recovery,managementState:raw.postManagement?.pending?'UNCERTAIN':raw.postManagement?.history?.slice(-1)[0]?.action==='DELETE'&&raw.postManagement.history.slice(-1)[0].outcome==='APPLIED'?'DELETED':null,reason:r?.reason||null,messageUrl:r?.messageId&&isId(raw.guildId)&&r.channelId?'https://discord.com/channels/'+raw.guildId+'/'+r.channelId+'/'+r.messageId:null,sheetId:get(p,'DISCORD_SHEET_ID'),key:i.key,when:i.when,channel:i.channel,format:i.format,title:i.title,enabled:i.enabled,state:r?r.state:i.deliveryEvidence||i.sourceError?'REVIEW_REQUIRED':i.table&&!i.enabled?'CANCELLED':'PENDING',locked:!!(r&&(r.messageId||r.pollId||['SENT','SENDING','PARTIAL','REVIEW_REQUIRED','REJECTED','EXPIRED'].includes(r.state))||!r&&i.deliveryEvidence),sourceError:i.sourceError||null,recurring:i.recurring===true,resultTarget:i.channel==='ACTIVITY'&&i.resultTarget?i.resultTarget:null,resultJob:i.channel==='ACTIVITY'&&r?r.resultJob:null};
       })};
     }
     throw Error('UNKNOWN_VIEW');
@@ -110,7 +110,9 @@ function DiscordHistoryLedger_(d){
   }
   function compatible(old,r){
     if(!old)return;
-    if(old.key!==r.key||['signature','messageId','pollId'].some(k=>old[k]&&old[k]!==r[k])||old.state==='SENT'&&r.state!=='SENT')throw Error('HISTORY_LEGACY_CONFLICT');
+    const pending=old.postManagement?.pending,last=r.postManagement?.history?.slice(-1)[0];
+    const replacement=old.state==='SENT'&&r.state==='SENT'&&pending?.action==='REPOST'&&pending.previousMessageId===old.messageId&&last?.action==='REPOST'&&last.outcome==='APPLIED'&&last.token===pending.token&&last.previousMessageId===old.messageId&&last.newMessageId===r.messageId&&r.postManagement.pending===null&&!old.pollId&&!old.resultJob&&/^\d{15,22}$/.test(r.messageId||'');
+    if(old.key!==r.key||['signature','pollId'].some(k=>old[k]&&old[k]!==r[k])||old.messageId&&old.messageId!==r.messageId&&!replacement||old.state==='SENT'&&r.state!=='SENT')throw Error('HISTORY_LEGACY_CONFLICT');
   }
   function read(key){
     const k=keyOf(key),i=index.get(k),legacy=d.legacy(k);
@@ -164,7 +166,10 @@ function discordHistoryTabs_(book,create){
 function DiscordScheduleProjection_(r,item,formatTime){
   if(!item||item.key!==r.key||item.when!==r.when||item.format!==r.format||r.channelRole&&item.channel!==r.channelRole)return null;
   const link=r.messageId&&r.guildId&&r.channelId?'https://discord.com/channels/'+r.guildId+'/'+r.channelId+'/'+r.messageId:'';
-  if(item.existingMessage&&item.existingMessage!==link)return null;
+  if(item.existingMessage&&item.existingMessage!==link){
+    const last=r.postManagement?.history?.slice(-1)[0];
+    if(last?.action!=='REPOST'||last.outcome!=='APPLIED'||last.newMessageId!==r.messageId||item.existingMessage!=='https://discord.com/channels/'+r.guildId+'/'+r.channelId+'/'+last.previousMessageId)return null;
+  }
   if(item.recurring){
     const day=item.key.slice(-10);
     if(!r.recurring||item.docId!==r.docId||item.imageId!==r.imageId||item.lastDay&&item.lastDay>day)return null;

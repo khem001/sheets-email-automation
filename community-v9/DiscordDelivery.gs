@@ -202,7 +202,7 @@ function DiscordSourceReason_(e){
   const code=String(e?.message||'');
   return ['DOC_READ_FAILED','DOC_LINK_OFFSET_MISMATCH','INVALID_LINK_RUN','PAYLOAD_INVALID','INVALID_PAYLOAD','INVALID_REACTION_DURATION','IMAGE_READ_FAILED','IMAGE_SIZE_INVALID','IMAGE_SIGNATURE_INVALID','IMAGE_ATTACHMENT_INVALID'].includes(code)?code:'SOURCE_INVALID_OR_UNAVAILABLE';
 }
-function discordDeliveryService_(){
+function discordDeliveryService_(management){
   const p=PropertiesService.getScriptProperties(),core=CommunityDiscordCore(),history=discordHistoryStore_(p);
   function config(){
     const ready=!!p.getProperty('DISCORD_SHEET_ID')&&p.getProperty('DISCORD_SOURCE_LAYOUT')==='SBR_TABLE_V1'&&p.getProperty('DISCORD_HISTORY_SHEET_ID')===p.getProperty('DISCORD_SHEET_ID');
@@ -228,7 +228,7 @@ function discordDeliveryService_(){
     return {status,id:body.id,channelId:body.channel_id,authorId:body.author&&body.author.id,retryAfter,attachmentCount:Array.isArray(body.attachments)?body.attachments.length:0,hasPoll:!!body.poll};
   }
   let resolved=null;
-  return DiscordDelivery_(core,{
+  const dependencies={
     lock:fn=>{const l=LockService.getScriptLock();if(!l.tryLock(5000))return {state:'BUSY'};try{return fn();}finally{l.releaseLock();}},
     now:()=>Date.now(),
     config,
@@ -237,7 +237,7 @@ function discordDeliveryService_(){
       const latest=discordCalendarReader_().read(c.sheetId,resolved.when,{key}).items.find(i=>i.key===key);
       return !!(latest&&latest.enabled&&!latest.sourceError&&latest.when===resolved.when&&latest.channel===resolved.channel&&latest.format===resolved.format&&latest.imageId===resolved.imageId&&latest.docId===resolved.docId);
     },
-    resolve:key=>{const id=p.getProperty('DISCORD_SHEET_ID');if(!id||!key.startsWith(id+'|'))return null;return resolved=discordCalendarReader_().read(id,Date.now(),{key}).items.find(i=>i.key===key)||null;},
+    resolve:(key,when)=>{const id=p.getProperty('DISCORD_SHEET_ID');if(!id||!key.startsWith(id+'|'))return null;return resolved=(management===true?discordCalendarReader_({preview:true,refresh:true}):discordCalendarReader_()).read(id,Number.isFinite(when)?when:Date.now(),{key}).items.find(i=>i.key===key)||null;},
     read:key=>history.read(key),
     write:(key,r)=>history.write(key,r),
     throttleUntil:()=>Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0),
@@ -265,7 +265,8 @@ function discordDeliveryService_(){
     },
     send:(c,id,body,image)=>call(c,'/channels/'+id+'/messages','post',body,image),
     react:(c,id,messageId,emoji)=>{if(!discordChoiceEmoji_(emoji))throw Error('INVALID_REACTION');return call(c,'/channels/'+id+'/messages/'+messageId+'/reactions/'+encodeURIComponent(emoji)+'/@me','put');}
-  });
+  };
+  return management===true?dependencies:DiscordDelivery_(core,dependencies);
 }
 // Private entry only; never expose as a browser RPC or install a trigger until integration review.
 function discordDispatchDue_(key){return discordDeliveryService_().dispatch(key);}
@@ -633,4 +634,151 @@ function discordCollectActivityDue_(key){
     collect:k=>discordReadActivityResult_(k,true),
     throttleUntil:()=>Number(p.getProperty('DISCORD_THROTTLE_UNTIL')||0)
   }).run(key);
+}
+
+
+/** Owner-only manual management of known bot-authored messages. The scheduled path never calls this. */
+function DiscordPostManagement_(d){
+  const snow=x=>typeof x==='string'&&/^\d{15,22}$/.test(x);
+  const actions=['INSPECT','EDIT_TEXT','EDIT_FROM_DOC','REPLACE_IMAGE','ADD_REACTION','REMOVE_REACTION','DELETE','REPOST'];
+  const bad=c=>{throw Error(c);};
+  const path=(r,id=r.messageId)=>'/channels/'+r.channelId+'/messages/'+id;
+  const summarize=m=>m?{id:m.id,content:String(m.content||'').slice(0,2000),attachments:(m.attachments||[]).map(a=>({id:a.id,name:String(a.filename||'').slice(0,100)})),ownReactions:(m.reactions||[]).filter(x=>x.me===true&&typeof x.emoji?.name==='string'&&!x.emoji.id).map(x=>x.emoji.name).sort()}:null;
+  function get(c,r,id=r.messageId){
+    const x=d.request(c,path(r,id),'get');
+    if(x.status===404&&x.body?.code===10008)return null; // Unknown Message, not an arbitrary 404.
+    if(x.status!==200)bad('POST_MANAGEMENT_READ_FAILED');
+    const m=x.body;
+    if(!m||m.id!==id||m.channel_id!==r.channelId||m.author?.id!==c.botId||!Array.isArray(m.attachments))bad('POST_MANAGEMENT_OWNER_MISMATCH');
+    return summarize(m);
+  }
+  function run(key,action,input={},confirmation=null){
+    if(typeof key!=='string'||key.length>400||!actions.includes(action)||!input||typeof input!=='object'||Array.isArray(input))bad('POST_MANAGEMENT_INVALID');
+    return d.lock(()=>{
+      const c=d.config(),r=d.read(key);
+      if(!c.sheetId||!key.startsWith(c.sheetId+'|')||!r||r.key!==key||r.state!=='SENT'||!snow(r.messageId)||!snow(r.channelId)||!snow(c.botId)||!snow(c.guildId)||!c.token||r.guildId!==c.guildId||c.channels[r.channelRole]!==r.channelId)bad('POST_MANAGEMENT_RECEIPT_REQUIRED');
+      if(action!=='INSPECT'&&(!c.manualReady||c.enabled))bad('POST_MANAGEMENT_PAUSE_REQUIRED');
+      const item=d.resolve(key,r.when);
+      if(!item||item.key!==key||item.when!==r.when||item.channel!==r.channelRole||item.format!==r.format||!item.table)bad('POST_MANAGEMENT_SOURCE_CHANGED');
+      const url='https://discord.com/channels/'+r.guildId+'/'+r.channelId+'/'+r.messageId;
+      if(item.existingMessage&&item.existingMessage!==url)bad('POST_MANAGEMENT_SOURCE_CHANGED');
+      const channel=d.channel(c,r.channelId);
+      if(!channel||channel.id!==r.channelId||channel.guild_id!==r.guildId||![0,5].includes(channel.type))bad('POST_MANAGEMENT_DESTINATION_CHANGED');
+      const live=get(c,r),pm=r.postManagement||{},audit=Array.isArray(pm.history)?pm.history:[];
+      const tracked=!!(r.pollId||r.resultJob||r.resultSpec?.poll||r.resultSpec?.emojis?.length||item.resultTarget?.joinerOccupied);
+      const allowed=pm.pending||audit.length>=10?[]:live?['EDIT_TEXT','EDIT_FROM_DOC',...(item.format!==3?['REPLACE_IMAGE']:[]),...(!tracked?['ADD_REACTION','REMOVE_REACTION','DELETE']:[])]:(!tracked&&!item.recurring&&d.canReplace(key)?['REPOST']:[]);
+      const common={state:live?'EXISTS':'DELETED',title:item.title,channelId:r.channelId,messageId:r.messageId,live,imageId:item.imageId||null,paused:c.manualReady===true,pollLocked:!!r.pollId,resultLocked:tracked,pending:pm.pending?true:false,available:allowed,history:audit.map(a=>({at:a.at,action:a.action,outcome:a.outcome,previousMessageId:a.previousMessageId,newMessageId:a.newMessageId||null,before:a.before||null,after:a.after||null}))};
+      if(action==='INSPECT')return common;
+      if(!allowed.includes(action))bad('POST_MANAGEMENT_NOT_SAFE');
+      let prepared=null,payload=null,image=null,emoji=null;
+      if(['EDIT_FROM_DOC','REPLACE_IMAGE','REPOST'].includes(action)){
+        if(item.sourceError)bad('POST_MANAGEMENT_SOURCE_INVALID');
+        prepared=d.prepare(item,c);
+        if(!prepared?.message||!prepared.digest)bad('POST_MANAGEMENT_SOURCE_INVALID');
+      }
+      if(action==='EDIT_TEXT'||action==='EDIT_FROM_DOC'){
+        const content=action==='EDIT_TEXT'?input.content:prepared.message.content;
+        if(typeof content!=='string'||!content.trim()||content.length>2000)bad('POST_MANAGEMENT_TEXT_INVALID');
+        payload={content,allowed_mentions:{parse:[]}};
+      }
+      if(action==='REPLACE_IMAGE'){
+        if(!prepared.image)bad('POST_MANAGEMENT_IMAGE_REQUIRED');
+        image=prepared.image;payload={allowed_mentions:{parse:[]}};
+      }
+      if(action==='REPOST'){
+        // A separate poll and tracked reactions cannot safely be reconstructed from a deleted message.
+        if(prepared.poll||prepared.reactions?.length)bad('POST_MANAGEMENT_TRACKED_REPOST_UNSUPPORTED');
+        payload={...prepared.message,allowed_mentions:{parse:[]}};image=prepared.image||null;
+      }
+      if(action==='ADD_REACTION'||action==='REMOVE_REACTION'){
+        emoji=input.emoji;
+        if(typeof emoji!=='string'||emoji.length>64||!discordChoiceEmoji_(emoji))bad('POST_MANAGEMENT_EMOJI_INVALID');
+        const normalized=x=>x.replace(/\uFE0F/g,'');
+        const exists=live.ownReactions.some(x=>normalized(x)===normalized(emoji));
+        if(exists===(action==='ADD_REACTION'))bad('POST_MANAGEMENT_REACTION_UNCHANGED');
+        if(exists)emoji=live.ownReactions.find(x=>normalized(x)===normalized(emoji));
+      }
+      const token=d.hash(JSON.stringify([key,r,action,live,item.docId,item.imageId,payload,prepared?.digest||null,emoji]));
+      const preview={...common,action,token,content:payload?.content??live?.content??'',emoji,imagePreview:image&&d.previewImage?d.previewImage(image):null};
+      if(confirmation===null)return preview;
+      if(confirmation!==token)bad('POST_MANAGEMENT_PREVIEW_CHANGED');
+      const intent={at:d.now(),action,token,previousMessageId:r.messageId,before:live};
+      // Durable intent before any external mutation. An uncertain response cannot be retried.
+      const pending={...r,updatedAt:d.now(),postManagement:{...pm,history:audit,pending:intent}};
+      d.write(key,pending);
+      const fresh=d.config();
+      if(!fresh.manualReady||fresh.enabled||fresh.sheetId!==c.sheetId||fresh.botId!==c.botId||fresh.guildId!==c.guildId||fresh.token!==c.token||fresh.channels[r.channelRole]!==r.channelId)bad('POST_MANAGEMENT_CONFIGURATION_CHANGED');
+      let result,after=null,newId=r.messageId;
+      try{
+        if(action==='DELETE')result=d.request(c,path(r),'delete');
+        else if(action==='ADD_REACTION'||action==='REMOVE_REACTION')result=d.request(c,path(r)+'/reactions/'+encodeURIComponent(emoji)+'/@me',action==='ADD_REACTION'?'put':'delete');
+        else if(action==='REPOST'){
+          result=d.request(c,'/channels/'+r.channelId+'/messages','post',{...payload,nonce:d.hash('post-management|'+token).slice(0,25),enforce_nonce:true},image);
+        }else result=d.request(c,path(r),'patch',payload,image);
+      }catch(_){bad('POST_MANAGEMENT_UNCERTAIN');}
+      if(!result||!Number.isInteger(result.status))bad('POST_MANAGEMENT_UNCERTAIN');
+      const finish=(outcome,after,newId)=>{
+        const entry={...intent,outcome,after,newMessageId:newId};
+        const management={history:[...audit,entry],pending:null};
+        // Keep terminal SENT so the scheduler can never re-send this row.
+        const next={...r,updatedAt:d.now(),postManagement:management};
+        if(outcome==='APPLIED'&&action==='REPOST'){next.messageId=newId;next.sentAt=d.now();}
+        d.write(key,next);
+        return {state:outcome,action,messageId:next.messageId,history:management.history.length};
+      };
+      if([400,401,403,404,413,422,429].includes(result.status)){
+        finish('REJECTED',null,r.messageId);bad('POST_MANAGEMENT_HTTP_'+result.status);
+      }
+      if(result.status<200||result.status>=300)bad('POST_MANAGEMENT_UNCERTAIN');
+      if(action==='REPOST'){
+        if(!snow(result.body?.id)||result.body.id===r.messageId||result.body.channel_id!==r.channelId||result.body.author?.id!==c.botId)bad('POST_MANAGEMENT_UNCERTAIN');
+        newId=result.body.id;after=get(c,r,newId);
+        if(!after||after.content!==payload.content||after.attachments.length!==(image?1:0))bad('POST_MANAGEMENT_UNCERTAIN');
+      }else{
+        after=get(c,r);
+        if(action==='DELETE'){if(after)bad('POST_MANAGEMENT_UNCERTAIN');}
+        else if(!after)bad('POST_MANAGEMENT_UNCERTAIN');
+        else if(action==='EDIT_TEXT'||action==='EDIT_FROM_DOC'){
+          if(after.content!==payload.content||JSON.stringify(after.attachments)!==JSON.stringify(live.attachments))bad('POST_MANAGEMENT_UNCERTAIN');
+        }else if(action==='REPLACE_IMAGE'){
+          if(after.content!==live.content||after.attachments.length!==1||live.attachments.some(a=>a.id===after.attachments[0].id))bad('POST_MANAGEMENT_UNCERTAIN');
+        }else{
+          const has=after.ownReactions.some(x=>x.replace(/\uFE0F/g,'')===emoji.replace(/\uFE0F/g,''));
+          if(has!==(action==='ADD_REACTION'))bad('POST_MANAGEMENT_UNCERTAIN');
+        }
+      }
+      return finish('APPLIED',after,newId);
+    });
+  }
+  return {run};
+}
+function discordPostManagementService_(){
+  const p=PropertiesService.getScriptProperties(),d=discordDeliveryService_(true);
+  d.canReplace=key=>!p.getProperty(discordDeliveryReceiptKey_(key));
+  d.request=(c,path,method,payload,image)=>{
+    if(!/^(?:\/channels\/\d{15,22}\/messages(?:\/\d{15,22})?|\/channels\/\d{15,22}\/messages\/\d{15,22}\/reactions\/(?:%[0-9A-F]{2}|[0-9*])+\/@me)$/i.test(path))throw Error('POST_MANAGEMENT_PATH');
+    if(d.throttleUntil()>d.now())throw Error('POST_MANAGEMENT_RATE_LIMIT');
+    const opts={method,headers:{Authorization:'Bot '+c.token},muteHttpExceptions:true,followRedirects:false,validateHttpsCertificates:true};
+    if(payload){
+      if(image)opts.payload={payload_json:JSON.stringify({...payload,attachments:[{id:0,filename:image.getName()}]}),'files[0]':image};
+      else {opts.contentType='application/json';opts.payload=JSON.stringify(payload);}
+    }
+    const res=discordRelayFetch_(path,opts),status=res.getResponseCode();let body={};
+    try{body=JSON.parse(res.getContentText())||{};}catch(_){}
+    if(status===429){
+      const headers=res.getAllHeaders(),k=Object.keys(headers).find(k=>k.toLowerCase()==='retry-after'),sec=Math.max(Number(body.retry_after)||0,k?Number(headers[k])||0:0);
+      if(Number.isFinite(sec)&&sec>0&&sec<=86400)d.setThrottle(Math.max(d.throttleUntil(),d.now()+Math.ceil(sec*1000)));
+    }
+    return {status,body};
+  };
+  return DiscordPostManagement_(d);
+}
+function communityDiscordManagePreview(key,action,input){
+  discordCalendarOwner_();
+  return discordPostManagementService_().run(key,action,input||{},null);
+}
+function communityDiscordManageConfirm(key,action,input,token,confirmed){
+  discordCalendarOwner_();
+  if(confirmed!==true||typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token)||action==='INSPECT')throw Error('POST_MANAGEMENT_CONFIRM_REQUIRED');
+  return discordPostManagementService_().run(key,action,input||{},token);
 }

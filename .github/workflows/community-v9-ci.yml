@@ -1,7 +1,7 @@
 name: Community V9 checks
 on:
   push:
-    branches: [feature/community-modular-v9]
+    branches: [feature/community-modular-v9, feature/community-post-management-v93]
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,6 +31,12 @@ jobs:
       - name: Discord delivery candidate
         if: ${{ !cancelled() }}
         run: node community-v9/discord-delivery.test.cjs
+
+      - name: Post management candidate
+        if: ${{ !cancelled() }}
+        run: |
+          node community-v9/discord-post-management.test.cjs
+          node community-v9/webhook/worker.test.mjs
 
       - name: Discord scheduler candidate
         if: ${{ !cancelled() }}
