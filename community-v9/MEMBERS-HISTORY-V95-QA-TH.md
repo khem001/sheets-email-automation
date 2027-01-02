@@ -7,3 +7,5 @@
 - เปรียบเทียบด้วย ID ระหว่าง Members, Member History และ Introductions ผ่านปลั๊กอิน; ถ้า Joined At ปัจจุบันหลัง Left At เป็นหลักฐานกลับเข้าใหม่; ไม่ใช้ email เพียงอย่างเดียวรวมหลายบัญชีอัตโนมัติ
 - ต้องเปิด Server Members Intent และ Message Content Intent ตามสิทธิ์ที่ได้รับ รวมถึง View Channel / Read Message History ของสองห้อง ทดสอบจริงก่อนใช้งาน
 - ยังไม่กำหนด Role mapping ไม่คำนวณ Summary/Data Studio และไม่แก้ Community (Data) ตัวจริง
+
+- UI: Discord > Members เป็นหน้าแยก มีสรุป snapshot ปุ่มอ่านและลิงก์ชีต; Discord > Settings > การเชื่อมต่อ > Members — ตั้งค่าห้อง เก็บ ID เฉพาะ guild เดิม; ประวัติโพสต์เข้าจาก Settings เท่านั้น ไม่อยู่ Sidebar

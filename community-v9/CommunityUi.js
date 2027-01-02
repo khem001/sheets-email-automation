@@ -1,7 +1,7 @@
 /* Integrated UI candidate; preserves original Email RPCs and rendering. */
 function installCommunityUiV9_(){
   'use strict';
-  const roots={dashboard:'Dashboard',recipients:'Recipients',editor:'Email Editor',settings:'Email Settings',dcCalendar:'Calendar',dcPosts:'Posts',dcHistory:'History',dcSettings:'Discord Settings'};
+  const roots={dashboard:'Dashboard',recipients:'Recipients',editor:'Email Editor',settings:'Email Settings',dcCalendar:'Calendar',dcPosts:'Posts',dcMembers:'Members',dcHistory:'History',dcSettings:'Discord Settings'};
   const roleNames={WELCOME:'Welcome',GENERAL:'General',ACTIVITY:'Activity',AISNAP:'AI Snapshot'};
   const states={CANCELLED:'ปิดใช้งาน',PENDING:'รอส่ง',SENT:'ส่งแล้ว',SENDING:'กำลังส่ง',PARTIAL:'ส่งบางส่วน',REVIEW_REQUIRED:'ต้องตรวจสอบ',RETRY_LATER:'รอส่งอีกครั้ง',REJECTED:'ส่งไม่สำเร็จ',EXPIRED:'หมดเวลาส่ง'};
   const make=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n;};
@@ -20,7 +20,7 @@ function installCommunityUiV9_(){
 @media(max-width:650px){.community-home-grid{grid-template-columns:1fr;gap:22px}.dashboard-module .chartgrid>.panel:first-child,.dashboard-module .chartgrid>.panel:nth-child(2),.dashboard-module .dashboard-foot{min-height:0}.dashboard-module .donutwrap{min-height:155px}}
 `;document.head.append(style);
   let logoSerial=0;function logo(name){const n=make('span','community-logo');const svg=communityLogosV9_[name];if(svg){const suffix='-cm'+(++logoSerial);n.innerHTML=svg.replace(/\bid="([^"]+)"/g,(_,v)=>'id="'+v+suffix+'"').replace(/url\(#([^)]+)\)/g,(_,v)=>'url(#'+v+suffix+')');n.querySelector('svg')?.setAttribute('width','26');n.querySelector('svg')?.setAttribute('height','26');}return n;}
-  const extraIcons={dcCalendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-13 4h2m4 0h2m-8 3h2m4 0h2"/>',dcPosts:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/>',dcHistory:'<path d="M3 12a9 9 0 1 0 3-7L3 8m0-5v5h5m4-1v5l4 2"/>',dcSettings:icons.settings};
+  const extraIcons={dcCalendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-13 4h2m4 0h2m-8 3h2m4 0h2"/>',dcPosts:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/>',dcMembers:'<circle cx="9" cy="7" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 4a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 5v2"/>',dcHistory:'<path d="M3 12a9 9 0 1 0 3-7L3 8m0-5v5h5m4-1v5l4 2"/>',dcSettings:icons.settings};
   function nav(){
     const root=$('nav'),modules=$('moduleNav');root.replaceChildren();modules.replaceChildren();
     function item(parent,key,label,click,cls,svg){const b=btn('',click,cls);b.title=label;b.setAttribute('aria-label',label);if(svg)b.append(logo(svg));else {const s=make('span');s.innerHTML=icons[key]?icon(key):'<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+extraIcons[key]+'</svg>';b.append(s);}b.append(make('span','navtext',label));b.dataset.page=key;parent.append(b);}
@@ -29,9 +29,9 @@ function installCommunityUiV9_(){
     item(modules,'email','Email',()=>show('recipients'),'community-mod'+(email?' active':''),'gmail');
     item(modules,'discord','Discord',()=>show('dcCalendar'),'community-mod'+(discord?' active':''),'discord');
     if(email)for(const key of ['recipients','editor','settings'])item(root,key,key==='settings'?'Settings':roots[key],()=>show(key),'community-sub'+(active===key?' active':''));
-    if(discord)for(const key of ['dcCalendar','dcPosts','dcHistory','dcSettings'])item(root,key,key==='dcSettings'?'Settings':roots[key],()=>show(key),'community-sub'+(active===key?' active':''));
+    if(discord)for(const key of ['dcCalendar','dcPosts','dcMembers','dcSettings'])item(root,key,key==='dcSettings'?'Settings':roots[key],()=>show(key),'community-sub'+(active===key?' active':''));
   }
-  for(const id of ['dcCalendar','dcPosts','dcHistory','dcSettings'])sections[id]=$(id+'Body');
+  for(const id of ['dcCalendar','dcPosts','dcMembers','dcHistory','dcSettings'])sections[id]=$(id+'Body');
   $('emailHomeLogo').append(logo('gmail'));$('discordHomeLogo').append(logo('discord'));
   const overviewLabels={sent:'ส่งสำเร็จ',pending:'รอโพสต์',error:'ผิดพลาด',cancelled:'ระงับโพสต์',review:'ต้องตรวจสอบ'};
   const overviewColors={sent:'#188466',pending:'#6941c6',error:'#ad4859',cancelled:'#b6b3c1',review:'#b87927'};
@@ -100,27 +100,41 @@ function installCommunityUiV9_(){
     body.append(actionBtn('บันทึก',async()=>{const days=[...boxes].filter(([,box])=>box.checked).map(([day])=>day);const r=await call('communityDiscordSetWelcomeDays',days);d.close();toast(r.postingPaused?'บันทึกแล้ว · ระบบโพสต์พักเพื่อให้ตรวจสอบ Scheduler':'บันทึกวันส่ง Welcome แล้ว');await refreshDc();}));
   }
   style.textContent+='.community-welcome-days{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}.community-welcome-days label{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:8px;padding:10px}.community-welcome-days input{width:auto;margin:0}';
-  function memberSnapshotModal(){
-    const body=make('div'),status=make('p','muted','ยังไม่ได้ตรวจสอบข้อมูลล่าสุด'),link=make('a','secondary','เปิดชีต Members');link.hidden=true;link.target='_blank';link.rel='noopener noreferrer';
-    const display=r=>{const last=r.last||r;status.textContent=Number.isFinite(last.total)?'ทั้งหมด '+last.total+' · สมาชิก '+last.humans+' · บอท '+last.bots+' · อัปเดต '+date(last.at):'ยังไม่มีข้อมูลสมาชิก';if(r.url&&/^https:\/\/docs\.google\.com\/spreadsheets\/d\/[A-Za-z0-9_-]+\/edit$/.test(r.url)){link.href=r.url;link.hidden=false;}};
-    body.append(make('p','muted','อ่านรายชื่อทั้ง Server และ Role ลงไฟล์ส่วนตัว SBR Discord Members เท่านั้น · ไม่แก้ Community (Data) · ไม่มี Trigger'),status,link);
-    const history=make('div'),admin=field(history,'Channel ID — admin-notify',make('input')),source=field(history,'Bot User ID — FS SkillPass Bot',make('input')),intro=field(history,'Channel ID — introduce-yourself',make('input')),result=make('p','muted','ดึงสมาชิกปัจจุบันก่อน แล้วเลือกอ่านแต่ละห้อง');
-    for(const input of [admin,source,intro]){input.inputMode='numeric';input.placeholder='Discord ID';}
-    const historyRead=async(kind)=>{const channel=kind==='history'?admin.value.trim():intro.value.trim(),bot=kind==='history'?source.value.trim():'';if(!/^\d{15,22}$/.test(channel)||kind==='history'&&!/^\d{15,22}$/.test(bot))throw Error('ระบุ Discord ID ให้ครบ');if(!await ask('อ่านประวัติ Discord','อ่านเฉพาะห้องที่ระบุและบันทึกข้อมูลจำเป็นลงชีตส่วนตัว ไม่โพสต์และไม่แก้ชีตหลัก'))return;const r=await call('communityDiscordReadMemberHistory',kind,channel,bot);result.textContent=(r.state==='COMPLETE'?'อ่านถึงจุดสิ้นสุดแล้ว':'อ่านบางส่วนแล้ว · กดปุ่มเดิมเพื่ออ่านต่อ')+' · เพิ่ม '+r.added+' · สะสม '+r.total+' · รูปแบบอื่น '+r.unknown;};
-    history.append(actionBtn('อ่าน admin-notify / อ่านต่อ',()=>historyRead('history')),actionBtn('อ่าน introduce-yourself / อ่านต่อ',()=>historyRead('intro')),result);
-    dialog('Members Manager — ดึงรายชื่อ',body);
-    body.append(actionBtn('ตรวจสอบข้อมูลล่าสุด',async()=>display(await call('communityDiscordMembersSnapshotStatus'))),actionBtn('ดึงรายชื่อจาก Discord',async()=>{
-      if(!await ask('ดึงรายชื่อสมาชิก','ระบบจะอ่านรายชื่อและ Role ทั้ง Server ที่เชื่อมไว้ แล้วอัปเดตชีตแยก ไม่เปลี่ยนข้อมูลใน Discord หรือชีตหลัก ยืนยันหรือไม่?'))return;
-      const r=await call('communityDiscordRefreshMembers');display(r);toast('บันทึกรายชื่อ '+r.total+' บัญชีแล้ว');
-    }),history);
+  function memberSettingsModal(){
+    const body=make('div'),admin=field(body,'Channel ID — admin-notify',make('input')),source=field(body,'Bot User ID — FS SkillPass Bot',make('input')),intro=field(body,'Channel ID — introduce-yourself',make('input')),note=make('p','muted','กดโหลดค่าที่บันทึกไว้ก่อนแก้ไข');
+    for(const i of [admin,source,intro]){i.inputMode='numeric';i.placeholder='Discord ID';i.maxLength=22;}
+    const d=dialog('ตั้งค่า Members',body);
+    const fill=r=>{admin.value=r.historyChannel||'';source.value=r.sourceBot||'';intro.value=r.introChannel||'';};
+    const save=actionBtn('บันทึก',async()=>{const v={historyChannel:admin.value.trim(),sourceBot:source.value.trim(),introChannel:intro.value.trim()};if(!Object.values(v).every(x=>/^\d{15,22}$/.test(x))||v.historyChannel===v.introChannel)throw Error('ระบุ ID ทั้งสามรายการให้ถูกต้อง');await call('communityDiscordSaveMemberSources',v);d.close();toast('บันทึกการตั้งค่า Members แล้ว');});
+    save.disabled=true;const fetchSaved=actionBtn('โหลดการตั้งค่า',async()=>{fill(await call('communityDiscordMemberSources'));note.textContent='บันทึกแล้วจะตรวจสอบห้องและบอทจริงเมื่ออ่านประวัติ';save.disabled=false;});
+    body.append(note,fetchSaved,save);
+  }
+  function renderMembers(data){
+    const root=sections.dcMembers;root.replaceChildren();
+    const overview=make('article','panel'),metrics=make('div','community-metrics'),last=data.last,config=data.sources||{};
+    const link=(parent,text,url,gid)=>{if(!/^https:\/\/docs\.google\.com\/spreadsheets\/d\/[A-Za-z0-9_-]+\/edit$/.test(url||''))return;const a=make('a','secondary',text);a.href=url+(gid?'#gid='+gid:'');a.target='_blank';a.rel='noopener noreferrer';parent.append(a);};
+    overview.append(make('h2','','ภาพรวมสมาชิก'),metrics,make('p','muted',last?'อัปเดตล่าสุด '+date(last.at):'ยังไม่ได้ดึงข้อมูลสมาชิกจริง'),make('p','muted','Verified / ลูกค้า / ทีมงาน: รอการยืนยัน Role ไม่แสดงยอดประมาณการ'));
+    for(const [label,n] of [['บัญชีทั้งหมด',last?.total],['สมาชิก (ไม่รวมบอท)',last?.humans],['บอท',last?.bots],['Pending',last?.pending]]){const card=make('div','metric');card.append(make('span','label',label),make('strong','',Number.isFinite(n)?String(n):'—'));metrics.append(card);}
+    root.append(overview);
+    const refresh=actionBtn('ดึงรายชื่อจาก Discord',async()=>{if(!await ask('ดึงรายชื่อสมาชิก','อ่านรายชื่อและ Role จาก Server เดิมลงชีตส่วนตัว ไม่เปลี่ยนข้อมูล Discord หรือ Community (Data) ยืนยันหรือไม่?'))return;const r=await call('communityDiscordRefreshMembers');toast('บันทึกรายชื่อ '+r.total+' บัญชีแล้ว');if(active==='dcMembers')await load(true,true);});
+    const members=make('article','panel'),actions=make('div','actions');members.append(make('h2','','Members'),make('p','muted','รายชื่อปัจจุบันและ Role · เก็บข้อมูลจริงใน Google Sheets แยก'));actions.append(refresh);if(data.available){link(actions,'เปิดรายชื่อสมาชิก',data.url,100);link(actions,'เปิดรายการ Role',data.url,200);}members.append(actions);root.append(members);
+    for(const [kind,title,desc,gid] of [['history','Member History','ประวัติออกจาก Server และหลักฐานการเชื่อมบัญชี',300],['intro','Introductions','ประวัติการส่งข้อความในห้องแนะนำตัว (ไม่นับเนื้อหาเป็นการยืนยัน)',400]]){
+      const card=make('article','panel'),a=make('div','actions'),state=data.history?.[kind],configured=kind==='history'?!!(config.historyChannel&&config.sourceBot):!!config.introChannel;
+      const label=state?.state==='CONTINUE'?'อ่านต่อ':state?.state==='COMPLETE'?'อัปเดตข้อความใหม่':'อ่านประวัติ';
+      card.append(make('h2','',title),make('p','muted',desc),make('p','muted',state?((Number.isFinite(state.total)?'บันทึก '+state.total+' รายการ':'มีข้อมูลในชีต')+' · '+(state.state==='COMPLETE'?'อ่านครบตามขอบเขต':'ยังอ่านไม่ครบ')+' · '+date(state.at)):'ยังไม่มีข้อมูล'));
+      const b=actionBtn(label,async()=>{if(!await ask('อ่านประวัติ Discord','อ่านเฉพาะห้องที่กำหนด บันทึกในชีตส่วนตัว ไม่ส่งข้อความหรือแก้ชีตหลัก ยืนยันหรือไม่?'))return;const r=await call('communityDiscordReadMemberHistory',kind,kind==='history'?config.historyChannel:config.introChannel,kind==='history'?config.sourceBot:'');toast((r.state==='COMPLETE'?'อ่านถึงจุดสิ้นสุดแล้ว':'อ่านบางส่วนแล้ว · กดอ่านต่อ')+' · เพิ่ม '+r.added+' รายการ');if(active==='dcMembers')await load(true,true);});
+      b.disabled=!configured||!data.available;a.append(b);if(state)link(a,'เปิดข้อมูลในชีต',data.url,gid);
+      if(!configured)a.append(btn('ตั้งค่าห้อง',()=>show('dcSettings')));card.append(a);root.append(card);
+    }
+    const footer=make('div','actions');footer.append(actionBtn('ตรวจสอบข้อมูลล่าสุด',async()=>load(true,true)));root.append(footer);
   }
   function renderDcSettings(){const body=sections.dcSettings;body.replaceChildren();const tabs=make('div','community-setting-tabs');for(const [key,label] of [['connection','การเชื่อมต่อ'],['posting','การโพสต์']])tabs.append(btn(label,()=>{dcGroup=key;renderDcSettings()},'secondary'+(key===dcGroup?' active':'')));const layout=make('div','community-settings-layout'),card=make('article','panel');layout.append(tabs,card);body.append(layout);card.append(make('h2','',dcGroup==='connection'?'การเชื่อมต่อ':'การโพสต์'));
     const s=dcSettings;if(!s){card.append(make('p','muted','ยังไม่ได้โหลดการตั้งค่า'));return;}
     if(dcGroup==='connection'){
       row(card,'Google Sheets — SBR Discord',s.sheetId&&s.sheetId===s.historySheetId?'เชื่อมไฟล์แล้ว · กำหนดการและประวัติ':'ยังไม่เชื่อมไฟล์ SBR Discord',btn('จัดการ',sourceModal),'sheets');
       row(card,'Discord Bot / ห้อง',s.configured?(s.botName||'Bot')+' · '+Object.keys(s.channels).length+'/4 ห้อง':'ยังไม่เชื่อมต่อ',btn('จัดการ',botModal),'discord');
-      row(card,'Members Manager','ดึงรายชื่อและ Role แบบ Manual · ชีตแยก',btn('จัดการ',memberSnapshotModal),'discord');
-      row(card,'ประวัติและ Log',s.sheetId&&s.sheetId===s.historySheetId?'จัดเก็บในไฟล์ SBR Discord เดียวกัน':'เชื่อมไฟล์ SBR Discord ก่อน',null,'sheets');
+      row(card,'Members — ตั้งค่าห้อง','admin-notify / introduce-yourself / FS SkillPass Bot',btn('จัดการ',memberSettingsModal),'discord');
+      row(card,'ประวัติและ Log',s.sheetId&&s.sheetId===s.historySheetId?'จัดเก็บในไฟล์ SBR Discord เดียวกัน':'เชื่อมไฟล์ SBR Discord ก่อน',btn('ดูประวัติ',()=>show('dcHistory')),'sheets');
     }else{
       const activation=actionBtn(s.enabled?'ปิดโพสต์อัตโนมัติ':'เปิดโพสต์อัตโนมัติ',async()=>{
         const next=!s.enabled;
@@ -283,8 +297,8 @@ function installCommunityUiV9_(){
       return task;
     }
     const panel=$(view);panel.setAttribute('aria-busy','true');if(!quiet)clearStatus();
-    try{const read=quiet?quietCall:call;const data=await read('communityDiscordGetState',view==='dcSettings'?'settings':view==='dcHistory'?'history':'calendar',force===true);if(seq!==dcSeq||active!==view)return;
-      if(view==='dcSettings'){dcSettings=data;renderDcSettings();}else if(view==='dcHistory')renderHistory(data);else renderCalendar(view,data);
+    try{const read=quiet?quietCall:call;const data=view==='dcMembers'?await read('communityDiscordMembersPage'):await read('communityDiscordGetState',view==='dcSettings'?'settings':view==='dcHistory'?'history':'calendar',force===true);if(seq!==dcSeq||active!==view)return;
+      if(view==='dcMembers')renderMembers(data);else if(view==='dcSettings'){dcSettings=data;renderDcSettings();}else if(view==='dcHistory')renderHistory(data);else renderCalendar(view,data);
     }catch(e){if(seq===dcSeq&&active===view){sections[view].replaceChildren(make('p','muted','โหลดข้อมูลไม่สำเร็จ'));err(e);}}finally{if(seq===dcSeq||active!==view)panel.removeAttribute('aria-busy');}
   };
   function showCommunity(k){

@@ -23,7 +23,7 @@ function composeCommunityShell_(html){
    panels[id]=content;
  }
  const dialogs=['account','sheets','trigger','system'].map(id=>'<dialog id="emailDialog-'+id+'" class="community-setting-dialog"><div class="dialoghead"><h2>'+({account:'Gmail API',sheets:'Google Sheets',trigger:'Apps Script Trigger',system:'ตั้งค่าขั้นสูง'}[id])+'</h2><button class="secondary" data-email-close="'+id+'" type="button" aria-label="ปิด">×</button></div><div class="dialogbody" id="'+id+'">'+panels[id]+'</div></dialog>').join('');
- const dc=['dcCalendar','dcPosts','dcHistory','dcSettings'].map(id=>'<section class="page" id="'+id+'" hidden><div id="'+id+'Body"></div></section>').join('');
+ const dc=['dcCalendar','dcPosts','dcMembers','dcHistory','dcSettings'].map(id=>'<section class="page" id="'+id+'" hidden><div id="'+id+'Body"></div></section>').join('');
  html=rep(html,legacy[0],'<section class="page" id="settings" hidden><div class="settinglayout"><nav class="settingnav" id="settingNav"></nav><div class="settingbody"><article class="panel" id="emailConnection"><h2>การเชื่อมต่อ</h2><div id="emailConnectionRows"></div></article><article class="panel" id="automation" hidden><h2>การส่งอีเมล</h2>'+panels.automation+'</article></div></div></section>'+dc+'</div></main>'+dialogs);
  const nav=html.match(/for\(const \[k,v\] of Object\.entries\(titles\)\)\{[^\n]+\}/);
  if(!nav)throw Error('Missing legacy navigation initializer');

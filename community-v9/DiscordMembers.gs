@@ -201,8 +201,49 @@ function communityDiscordReadMemberHistory(kind,channel,source){
     discordHistoryPrivateBook_(v.id);
     const req=[];
     if(!tab){tab={sheetId:spec.id,title:spec.title,gridProperties:{rowCount:1000,columnCount:spec.meta+1,frozenRowCount:1,frozenColumnCount:2}};req.push({addSheet:{properties:tab}});}
+    scan.state.total=Math.max(0,existing.length-1)+scan.rows.length;
     req.push(...DiscordMemberHistoryWrite_(spec,tab,existing,scan.rows,scan.state));
     Sheets.Spreadsheets.batchUpdate({requests:req},v.id);
     return {state:scan.state.state,added:scan.rows.length,total:Math.max(0,existing.length-1)+scan.rows.length,scanned:scan.state.scanned,unknown:scan.state.unknown,at:scan.state.at,pages:scan.pages,url:'https://docs.google.com/spreadsheets/d/'+v.id+'/edit#gid='+spec.id};
   }finally{lock.releaseLock();}
+}
+
+/** UI-only configuration: scoped to the currently connected guild. No secrets or triggers. */
+function DiscordMemberSources_(raw,guild){
+  const empty={historyChannel:'',sourceBot:'',introChannel:''};
+  if(!guild)return empty;let v;try{v=JSON.parse(raw||'null');}catch(_){return empty;}
+  if(!v||v.guild!==guild||!['historyChannel','sourceBot','introChannel'].every(k=>typeof v[k]==='string'&&/^\d{15,22}$/.test(v[k]))||v.historyChannel===v.introChannel)return empty;
+  return {historyChannel:v.historyChannel,sourceBot:v.sourceBot,introChannel:v.introChannel};
+}
+function communityDiscordMemberSources(){
+  discordCalendarOwner_();const p=PropertiesService.getScriptProperties();return DiscordMemberSources_(p.getProperty('DISCORD_MEMBER_SOURCES'),p.getProperty('DISCORD_GUILD_ID'));
+}
+function communityDiscordSaveMemberSources(input){
+  discordCalendarOwner_();const p=PropertiesService.getScriptProperties(),l=LockService.getUserLock();if(!l.tryLock(1000))throw Error('MEMBERS_SYNC_BUSY');
+  try{
+    const guild=p.getProperty('DISCORD_GUILD_ID');
+    if(!guild||!/^\d{15,22}$/.test(guild)||!input||!['historyChannel','sourceBot','introChannel'].every(k=>typeof input[k]==='string'&&/^\d{15,22}$/.test(input[k]))||input.historyChannel===input.introChannel)throw Error('MEMBERS_HISTORY_CONFIG');
+    const v={guild,historyChannel:input.historyChannel,sourceBot:input.sourceBot,introChannel:input.introChannel};
+    p.setProperty('DISCORD_MEMBER_SOURCES',JSON.stringify(v));return DiscordMemberSources_(JSON.stringify(v),guild);
+  }finally{l.releaseLock();}
+}
+function communityDiscordMembersPage(){
+  discordCalendarOwner_();const data=communityDiscordMembersSnapshotStatus(),sources=communityDiscordMemberSources(),history={};
+  if(data.available&&data.url){
+    const id=data.url.match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)\/edit$/)?.[1];
+    if(!id)throw Error('MEMBERS_BOOK_INVALID');
+    discordHistoryPrivateBook_(id);
+    const book=Sheets.Spreadsheets.get(id,{fields:'spreadsheetId,properties(title),sheets(properties(sheetId,title))'});
+    if(book.spreadsheetId!==id||book.properties?.title!=='SBR Discord Members')throw Error('MEMBERS_BOOK_MISMATCH');
+    const guild=PropertiesService.getScriptProperties().getProperty('DISCORD_GUILD_ID');
+    for(const kind of ['history','intro']){
+      const spec=DiscordMemberHistorySpec_(kind);if(!book.sheets?.some(s=>s.properties.sheetId===spec.id&&s.properties.title===spec.title))continue;
+      const col=String.fromCharCode(65+spec.meta),v=Sheets.Spreadsheets.Values.get(id,"'"+spec.title+"'!"+col+"2",{valueRenderOption:'UNFORMATTED_VALUE'}).values?.[0]?.[0];
+      let s;try{s=JSON.parse(v||'null');}catch(_){throw Error('MEMBERS_HISTORY_CURSOR');}
+      if(!s||s.kind!==kind||s.guild!==guild||!['COMPLETE','CONTINUE'].includes(s.state)||!Number.isSafeInteger(s.matched)||s.matched<0||!Number.isFinite(s.at))throw Error('MEMBERS_HISTORY_CURSOR');
+      const total=Number.isSafeInteger(s.total)&&s.total>=0?s.total:null;
+      history[kind]={state:s.state,total,at:s.at};
+    }
+  }
+  return {...data,sources,history};
 }
