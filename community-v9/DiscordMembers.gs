@@ -75,14 +75,134 @@ function communityDiscordRefreshMembers(){
     }
     // Reject all other spreadsheets, including the calendar and master, even if a property was misconfigured.
     if([p.getProperty('DISCORD_SHEET_ID'),p.getProperty('DISCORD_HISTORY_SHEET_ID'),'1fmrPN4n7miR_e4zsFwoG4saCM75AfTA5U_IVGpWil4I'].includes(v.id))throw Error('MEMBERS_BOOK_FORBIDDEN');
+    discordHistoryPrivateBook_(v.id);
     const book=Sheets.Spreadsheets.get(v.id,{fields:'spreadsheetId,properties(title),sheets(properties(sheetId,title,gridProperties))'});
     const m=book.sheets?.find(s=>s.properties.sheetId===100&&s.properties.title==='Members'),r=book.sheets?.find(s=>s.properties.sheetId===200&&s.properties.title==='Roles');
-    if(book.spreadsheetId!==v.id||book.properties?.title!=='SBR Discord Members'||book.sheets?.length!==2||!m||!r)throw Error('MEMBERS_BOOK_MISMATCH');
+    if(book.spreadsheetId!==v.id||book.properties?.title!=='SBR Discord Members'||!book.sheets?.every(s=>[[100,'Members'],[200,'Roles'],[300,'Member History'],[400,'Introductions']].some(([id,title])=>s.properties.sheetId===id&&s.properties.title===title))||!m||!r)throw Error('MEMBERS_BOOK_MISMATCH');
     const requests=[...DiscordMemberGridRequests_(m,data.members,12),...DiscordMemberGridRequests_(r,data.roles,5)];
     // One Sheets transaction; no clearing or replacing data until every Discord page was validated.
     Sheets.Spreadsheets.batchUpdate({requests},v.id);
     const last={id:v.id,guild,at:now,total:data.total,humans:data.humans,bots:data.bots,pending:data.pending};
     p.setProperty('DISCORD_MEMBERS_LAST',JSON.stringify(last));
     return {url:'https://docs.google.com/spreadsheets/d/'+v.id+'/edit',at:now,total:data.total,humans:data.humans,bots:data.bots,pending:data.pending,pages:snapshot.pages};
+  }finally{lock.releaseLock();}
+}
+
+/** Read-only source data, scoped to selected text channels and the designated notification bot. */
+function DiscordMemberHistorySpec_(kind){
+  if(kind==='history')return {id:300,title:'Member History',headers:['Event Key','Discord User ID','Username at leave','Joined At (UTC)','Left At (UTC)','Account Created (UTC)','Role Names at Leave','FutureSkill Link State','FutureSkill Email','Message ID','Source Link','Parse Status','Joined Raw','Left Raw','Created Raw'],meta:16};
+  if(kind==='intro')return {id:400,title:'Introductions',headers:['Message ID','Discord User ID','Username','Posted At (UTC)','Source Link'],meta:6};
+  throw Error('MEMBERS_HISTORY_KIND');
+}
+function DiscordMemberHistoryCompare_(a,b){return a.length-b.length||(a<b?-1:a>b?1:0);}
+function DiscordMemberHistoryDate_(v){
+  const t=String(v||'').trim(),m=t.match(/^<t:(\d{9,12})(?::[tTdDfFR])?>$/);
+  if(m&&Number(m[1])>0&&Number(m[1])<4102444800)return new Date(Number(m[1])*1000).toISOString();
+  if(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(t)&&Number.isFinite(Date.parse(t)))return new Date(t).toISOString();
+  return '';
+}
+function DiscordMemberLeaveRows_(msg,guild,channel,source){
+  if(msg.author.id!==source||msg.author.bot!==true)return {rows:[],unknown:0};
+  if(!Array.isArray(msg.embeds)||!msg.embeds.length)throw Error('MEMBERS_HISTORY_EMBEDS_UNAVAILABLE');
+  const rows=[];let unknown=0;
+  for(const [i,e] of msg.embeds.entries()){
+    if(String(e.title||'').trim().toLowerCase()!=='member left server'){unknown++;continue;}
+    const f=new Map();for(const x of e.fields||[]){const key=String(x.name||'').trim().toLowerCase();if(f.has(key))throw Error('MEMBERS_HISTORY_DUPLICATE_FIELD');f.set(key,String(x.value||'').trim());}
+    const user=f.get('user')||'',ids=[...new Set(user.match(/\d{15,22}/g)||[])];
+    if(ids.length!==1)throw Error('MEMBERS_HISTORY_USER_REVIEW');
+    const joined=f.get('joined server')||'',left=f.get('left at')||'',created=f.get('account created')||'';
+    const j=DiscordMemberHistoryDate_(joined),l=DiscordMemberHistoryDate_(left),c=DiscordMemberHistoryDate_(created);
+    const account=f.get('futureskill account')||'',mail=account.replace(/^<|>$/g,'').trim(),email=/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(mail)&&mail.length<=254?mail:'';
+    const linked=email?'LINKED':/^not linked$/i.test(account)?'NOT_LINKED':'UNKNOWN';
+    const rawRoles=f.get('roles at leave')||'',roleNames=/^none$/i.test(rawRoles)?[]:rawRoles.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+    const username=String(e.description||'').match(/^(.+?) has left\b/i)?.[1]||'';
+    rows.push([msg.id+':'+i,ids[0],username.slice(0,100),j,l,c,JSON.stringify(roleNames),linked,email,msg.id,'https://discord.com/channels/'+guild+'/'+channel+'/'+msg.id,j&&l&&c&&j<=l&&linked!=='UNKNOWN'&&rawRoles?'OK':'REVIEW',joined.slice(0,150),left.slice(0,150),created.slice(0,150)]);
+  }
+  return {rows,unknown};
+}
+function DiscordMemberHistoryScan_(kind,guild,channel,source,previous,read,limit,now){
+  const valid=x=>typeof x==='string'&&/^\d{15,22}$/.test(x),cmp=DiscordMemberHistoryCompare_;
+  if(!valid(guild)||!valid(channel)||kind==='history'&&!valid(source))throw Error('MEMBERS_HISTORY_CONFIG');
+  DiscordMemberHistorySpec_(kind);
+  if(previous&&(previous.guild!==guild||previous.channel!==channel||previous.source!==source||previous.kind!==kind||!['COMPLETE','CONTINUE'].includes(previous.state)))throw Error('MEMBERS_HISTORY_SOURCE_CHANGED');
+  const ongoing=previous?.state==='CONTINUE',high=previous?.high||'',initial=!high;
+  let before=ongoing?previous.before:'',top=ongoing?previous.top:'',scanned=ongoing?previous.scanned:0,matched=ongoing?previous.matched:0,unknown=ongoing?previous.unknown:0,done=false;
+  if([high,before,top].some(v=>v&&!valid(v))||ongoing&&(!before||!top||cmp(before,top)>0))throw Error('MEMBERS_HISTORY_CURSOR');
+  const rows=[],seen=new Set();let pages=0;
+  for(;pages<limit;pages++){
+    const list=read('/channels/'+channel+'/messages?limit=100'+(before?'&before='+before:''));
+    if(!Array.isArray(list)||list.length>100)throw Error('MEMBERS_HISTORY_PAGE');
+    const ordered=list.slice().sort((a,b)=>cmp(String(b?.id||''),String(a?.id||'')));
+    if(!top&&ordered.length)top=ordered[0].id;
+    for(const m of ordered){
+      if(!valid(m?.id)||!valid(m?.author?.id)||m.channel_id!==channel||seen.has(m.id)||before&&cmp(m.id,before)>=0)throw Error('MEMBERS_HISTORY_PAGE');
+      seen.add(m.id);
+      if(high&&cmp(m.id,high)<=0){done=true;break;}
+      scanned++;
+      if(kind==='history'){const v=DiscordMemberLeaveRows_(m,guild,channel,source);rows.push(...v.rows);matched+=v.rows.length;unknown+=v.unknown;}
+      else if(m.author.bot!==true&&!m.webhook_id&&[0,19].includes(m.type)&&Number.isFinite(Date.parse(m.timestamp||''))){
+        rows.push([m.id,m.author.id,String(m.author.username||'').slice(0,100),new Date(m.timestamp).toISOString(),'https://discord.com/channels/'+guild+'/'+channel+'/'+m.id]);matched++;
+      }
+    }
+    if(done||list.length<100){done=true;pages++;break;}
+    before=ordered[ordered.length-1].id;
+  }
+  if(kind==='history'&&initial&&done&&matched===0)throw Error('MEMBERS_HISTORY_NO_LEAVE_EVIDENCE');
+  const state={kind,guild,channel,source,high:done?(top||high):high,top:done?'':top,before:done?'':before,state:done?'COMPLETE':'CONTINUE',scanned,matched,unknown,at:now};
+  return {rows,state,pages};
+}
+function DiscordMemberHistoryWrite_(spec,sheet,existing,newRows,state){
+  if(existing.length&&JSON.stringify(existing[0])!==JSON.stringify(spec.headers))throw Error('MEMBERS_HISTORY_SCHEMA');
+  const keys=new Set(existing.slice(1).map(x=>String(x[0]||'')));
+  if(keys.has('')||keys.size!==Math.max(0,existing.length-1))throw Error('MEMBERS_HISTORY_DUPLICATE');
+  for(const row of newRows){if(keys.has(row[0]))throw Error('MEMBERS_HISTORY_DUPLICATE');keys.add(row[0]);}
+  const rows=existing.length?newRows:[spec.headers,...newRows],start=existing.length,n=Math.max(sheet.gridProperties.rowCount,start+rows.length,2),cols=Math.max(sheet.gridProperties.columnCount,spec.meta+1),req=[];
+  if(n>sheet.gridProperties.rowCount||cols>sheet.gridProperties.columnCount)req.push({updateSheetProperties:{properties:{sheetId:spec.id,gridProperties:{rowCount:n,columnCount:cols}},fields:'gridProperties(rowCount,columnCount)'}});
+  const cells=arr=>({values:arr.map(x=>({userEnteredValue:{stringValue:String(x??'')}}))});
+  if(rows.length)req.push({updateCells:{range:{sheetId:spec.id,startRowIndex:start,endRowIndex:start+rows.length,startColumnIndex:0,endColumnIndex:spec.headers.length},rows:rows.map(cells),fields:'userEnteredValue'}});
+  req.push({updateCells:{range:{sheetId:spec.id,startRowIndex:0,endRowIndex:2,startColumnIndex:spec.meta,endColumnIndex:spec.meta+1},rows:[cells(['Scan checkpoint — do not edit']),cells([JSON.stringify(state)])],fields:'userEnteredValue'}});
+  if(!existing.length)req.push({repeatCell:{range:{sheetId:spec.id,startRowIndex:0,endRowIndex:1,startColumnIndex:0,endColumnIndex:spec.headers.length},cell:{userEnteredFormat:{backgroundColor:{red:0.24,green:0.15,blue:0.39},textFormat:{bold:true,foregroundColor:{red:1,green:1,blue:1}},wrapStrategy:'WRAP'}},fields:'userEnteredFormat(backgroundColor,textFormat,wrapStrategy)'}});
+  return req;
+}
+function communityDiscordReadMemberHistory(kind,channel,source){
+  discordCalendarOwner_();const spec=DiscordMemberHistorySpec_(kind),p=PropertiesService.getScriptProperties(),lock=LockService.getUserLock();
+  if(!lock.tryLock(1000))throw Error('MEMBERS_SYNC_BUSY');
+  try{
+    const guild=p.getProperty('DISCORD_GUILD_ID'),token=p.getProperty('DISCORD_BOT_TOKEN'),started=Date.now();
+    if(!token||!/^\d{15,22}$/.test(guild||'')||!/^\d{15,22}$/.test(channel||'')||kind==='history'&&!/^\d{15,22}$/.test(source||''))throw Error('MEMBERS_HISTORY_CONFIG');
+    source=kind==='history'?source:'';
+    let v;try{v=JSON.parse(p.getProperty('DISCORD_MEMBERS_BOOK')||'null');}catch(_){v=null;}
+    if(!v||v.guild!==guild||!/^[A-Za-z0-9_-]{10,180}$/.test(v.id||'')||[p.getProperty('DISCORD_SHEET_ID'),p.getProperty('DISCORD_HISTORY_SHEET_ID'),'1fmrPN4n7miR_e4zsFwoG4saCM75AfTA5U_IVGpWil4I'].includes(v.id))throw Error('MEMBERS_SNAPSHOT_FIRST');
+    discordHistoryPrivateBook_(v.id);
+    const read=path=>{
+      if(Date.now()-started>95000)throw Error('MEMBERS_HISTORY_TIME_LIMIT');
+      let r;try{r=discordRelayFetch_(path,{method:'get',headers:{Authorization:'Bot '+token}});}catch(_){throw Error('MEMBERS_HISTORY_RELAY');}
+      const status=r.getResponseCode();if(status!==200)throw Error('MEMBERS_HISTORY_HTTP_'+status);
+      try{return JSON.parse(r.getContentText());}catch(_){throw Error('MEMBERS_HISTORY_RESPONSE');}
+    };
+    const ch=read('/channels/'+channel);
+    if(ch.id!==channel||ch.guild_id!==guild||ch.type!==0||!(kind==='history'?/(?:^|[^a-z0-9])admin-notify$/i:/(?:^|[^a-z0-9])introduce-yourself$/i).test(ch.name||''))throw Error('MEMBERS_HISTORY_WRONG_CHANNEL');
+    if(kind==='history'){
+      const bot=read('/guilds/'+guild+'/members/'+source);
+      if(bot?.user?.id!==source||bot.user.bot!==true)throw Error('MEMBERS_HISTORY_SOURCE_BOT');
+    }
+    const book=Sheets.Spreadsheets.get(v.id,{fields:'spreadsheetId,properties(title),sheets(properties(sheetId,title,gridProperties))'});
+    if(book.spreadsheetId!==v.id||book.properties?.title!=='SBR Discord Members'||!book.sheets?.some(s=>s.properties.sheetId===100&&s.properties.title==='Members')||!book.sheets?.every(s=>[[100,'Members'],[200,'Roles'],[300,'Member History'],[400,'Introductions']].some(([id,title])=>s.properties.sheetId===id&&s.properties.title===title)))throw Error('MEMBERS_BOOK_MISMATCH');
+    let tab=book.sheets.find(s=>s.properties.sheetId===spec.id)?.properties,existing=[],prev=null;
+    if(tab){
+      const letter=String.fromCharCode(65+spec.headers.length-1),meta=String.fromCharCode(65+spec.meta);
+      const values=Sheets.Spreadsheets.Values.batchGet(v.id,{ranges:["'"+spec.title+"'!A1:"+letter+tab.gridProperties.rowCount,"'"+spec.title+"'!"+meta+"2"],valueRenderOption:'UNFORMATTED_VALUE'}).valueRanges;
+      existing=values[0]?.values||[];const checkpoint=values[1]?.values?.[0]?.[0];
+      if(checkpoint){try{prev=JSON.parse(checkpoint);}catch(_){throw Error('MEMBERS_HISTORY_CURSOR');}}
+      if(existing.length&&!prev||prev&&!existing.length)throw Error('MEMBERS_HISTORY_CURSOR');
+    }
+    const scan=DiscordMemberHistoryScan_(kind,guild,channel,source,prev,read,8,Date.now());
+    if(guild!==p.getProperty('DISCORD_GUILD_ID')||token!==p.getProperty('DISCORD_BOT_TOKEN'))throw Error('MEMBERS_CONFIG_CHANGED');
+    discordHistoryPrivateBook_(v.id);
+    const req=[];
+    if(!tab){tab={sheetId:spec.id,title:spec.title,gridProperties:{rowCount:1000,columnCount:spec.meta+1,frozenRowCount:1,frozenColumnCount:2}};req.push({addSheet:{properties:tab}});}
+    req.push(...DiscordMemberHistoryWrite_(spec,tab,existing,scan.rows,scan.state));
+    Sheets.Spreadsheets.batchUpdate({requests:req},v.id);
+    return {state:scan.state.state,added:scan.rows.length,total:Math.max(0,existing.length-1)+scan.rows.length,scanned:scan.state.scanned,unknown:scan.state.unknown,at:scan.state.at,pages:scan.pages,url:'https://docs.google.com/spreadsheets/d/'+v.id+'/edit#gid='+spec.id};
   }finally{lock.releaseLock();}
 }

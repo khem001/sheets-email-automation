@@ -104,11 +104,15 @@ function installCommunityUiV9_(){
     const body=make('div'),status=make('p','muted','ยังไม่ได้ตรวจสอบข้อมูลล่าสุด'),link=make('a','secondary','เปิดชีต Members');link.hidden=true;link.target='_blank';link.rel='noopener noreferrer';
     const display=r=>{const last=r.last||r;status.textContent=Number.isFinite(last.total)?'ทั้งหมด '+last.total+' · สมาชิก '+last.humans+' · บอท '+last.bots+' · อัปเดต '+date(last.at):'ยังไม่มีข้อมูลสมาชิก';if(r.url&&/^https:\/\/docs\.google\.com\/spreadsheets\/d\/[A-Za-z0-9_-]+\/edit$/.test(r.url)){link.href=r.url;link.hidden=false;}};
     body.append(make('p','muted','อ่านรายชื่อทั้ง Server และ Role ลงไฟล์ส่วนตัว SBR Discord Members เท่านั้น · ไม่แก้ Community (Data) · ไม่มี Trigger'),status,link);
+    const history=make('div'),admin=field(history,'Channel ID — admin-notify',make('input')),source=field(history,'Bot User ID — FS SkillPass Bot',make('input')),intro=field(history,'Channel ID — introduce-yourself',make('input')),result=make('p','muted','ดึงสมาชิกปัจจุบันก่อน แล้วเลือกอ่านแต่ละห้อง');
+    for(const input of [admin,source,intro]){input.inputMode='numeric';input.placeholder='Discord ID';}
+    const historyRead=async(kind)=>{const channel=kind==='history'?admin.value.trim():intro.value.trim(),bot=kind==='history'?source.value.trim():'';if(!/^\d{15,22}$/.test(channel)||kind==='history'&&!/^\d{15,22}$/.test(bot))throw Error('ระบุ Discord ID ให้ครบ');if(!await ask('อ่านประวัติ Discord','อ่านเฉพาะห้องที่ระบุและบันทึกข้อมูลจำเป็นลงชีตส่วนตัว ไม่โพสต์และไม่แก้ชีตหลัก'))return;const r=await call('communityDiscordReadMemberHistory',kind,channel,bot);result.textContent=(r.state==='COMPLETE'?'อ่านถึงจุดสิ้นสุดแล้ว':'อ่านบางส่วนแล้ว · กดปุ่มเดิมเพื่ออ่านต่อ')+' · เพิ่ม '+r.added+' · สะสม '+r.total+' · รูปแบบอื่น '+r.unknown;};
+    history.append(actionBtn('อ่าน admin-notify / อ่านต่อ',()=>historyRead('history')),actionBtn('อ่าน introduce-yourself / อ่านต่อ',()=>historyRead('intro')),result);
     dialog('Members Manager — ดึงรายชื่อ',body);
     body.append(actionBtn('ตรวจสอบข้อมูลล่าสุด',async()=>display(await call('communityDiscordMembersSnapshotStatus'))),actionBtn('ดึงรายชื่อจาก Discord',async()=>{
       if(!await ask('ดึงรายชื่อสมาชิก','ระบบจะอ่านรายชื่อและ Role ทั้ง Server ที่เชื่อมไว้ แล้วอัปเดตชีตแยก ไม่เปลี่ยนข้อมูลใน Discord หรือชีตหลัก ยืนยันหรือไม่?'))return;
       const r=await call('communityDiscordRefreshMembers');display(r);toast('บันทึกรายชื่อ '+r.total+' บัญชีแล้ว');
-    }));
+    }),history);
   }
   function renderDcSettings(){const body=sections.dcSettings;body.replaceChildren();const tabs=make('div','community-setting-tabs');for(const [key,label] of [['connection','การเชื่อมต่อ'],['posting','การโพสต์']])tabs.append(btn(label,()=>{dcGroup=key;renderDcSettings()},'secondary'+(key===dcGroup?' active':'')));const layout=make('div','community-settings-layout'),card=make('article','panel');layout.append(tabs,card);body.append(layout);card.append(make('h2','',dcGroup==='connection'?'การเชื่อมต่อ':'การโพสต์'));
     const s=dcSettings;if(!s){card.append(make('p','muted','ยังไม่ได้โหลดการตั้งค่า'));return;}

@@ -41,3 +41,10 @@ assert.equal((await handleDiscordRelay(managementRequest(allMembers+'&after=1234
 for(const route of [allMembers+'&after=x',allMembers+'&extra=1',allMembers.replace('1000','1001')])assert.equal((await handleDiscordRelay(managementRequest(route,'GET'),env,listSend)).status,404);
 assert.equal((await handleDiscordRelay(managementRequest(allMembers,'POST','{}'),env,listSend)).status,404);
 assert.equal(allCalls,2);
+
+const historyRoute='/api/v10/channels/123456789012345678/messages?limit=100';let historyCalls=0;
+const historySend=async(u,o)=>{historyCalls++;assert.equal(o.method,'GET');assert.ok(u.startsWith('https://discord.com'+historyRoute));return Response.json([]);};
+assert.equal((await handleDiscordRelay(managementRequest(historyRoute,'GET'),env,historySend)).status,200);
+assert.equal((await handleDiscordRelay(managementRequest(historyRoute+'&before=123456789012345679','GET'),env,historySend)).status,200);
+for(const route of [historyRoute+'&after=123456789012345679',historyRoute+'&before=x',historyRoute.replace('100','101'),historyRoute+'&extra=1'])assert.equal((await handleDiscordRelay(managementRequest(route,'GET'),env,historySend)).status,404);
+assert.equal(historyCalls,2);

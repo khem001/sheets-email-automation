@@ -10,6 +10,7 @@ const getRoutes=[
   new RegExp('^/guilds/'+snow+'/members\\?limit=1000(?:&after='+snow+')?$'),
   new RegExp('^/guilds/'+snow+'/members/search\\?query=[a-z0-9_.]{2,32}&limit=100$'),
   new RegExp('^'+channel+'$'),
+  new RegExp('^'+channel+'/messages\\?limit=100(?:&before='+snow+')?$'),
   new RegExp('^'+message+'$'),
   new RegExp('^'+message+'/reactions/'+emoji+'\\?type=[01]&limit=100(?:&after='+snow+')?$'),
   new RegExp('^'+channel+'/polls/'+snow+'/answers/\\d{1,3}\\?limit=100(?:&after='+snow+')?$')
