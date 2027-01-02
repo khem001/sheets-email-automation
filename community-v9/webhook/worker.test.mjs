@@ -33,3 +33,11 @@ assert.equal((await handleDiscordRelay(managementRequest(memberRoute.replace('li
 assert.equal((await handleDiscordRelay(managementRequest(memberRoute,'POST','{}'),env,memberUpstream)).status,404);
 assert.equal(memberCalls,1);
 console.log('PASS webhook Worker HMAC, redirects, sync, failure, relay auth and narrow management routes');
+
+const allMembers='/api/v10/guilds/123456789012345678/members?limit=1000';
+let allCalls=0;const listSend=async(u,o)=>{allCalls++;assert.equal(o.method,'GET');assert.ok(u.startsWith('https://discord.com'+allMembers));return Response.json([]);};
+assert.equal((await handleDiscordRelay(managementRequest(allMembers,'GET'),env,listSend)).status,200);
+assert.equal((await handleDiscordRelay(managementRequest(allMembers+'&after=123456789012345679','GET'),env,listSend)).status,200);
+for(const route of [allMembers+'&after=x',allMembers+'&extra=1',allMembers.replace('1000','1001')])assert.equal((await handleDiscordRelay(managementRequest(route,'GET'),env,listSend)).status,404);
+assert.equal((await handleDiscordRelay(managementRequest(allMembers,'POST','{}'),env,listSend)).status,404);
+assert.equal(allCalls,2);

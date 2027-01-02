@@ -100,11 +100,22 @@ function installCommunityUiV9_(){
     body.append(actionBtn('บันทึก',async()=>{const days=[...boxes].filter(([,box])=>box.checked).map(([day])=>day);const r=await call('communityDiscordSetWelcomeDays',days);d.close();toast(r.postingPaused?'บันทึกแล้ว · ระบบโพสต์พักเพื่อให้ตรวจสอบ Scheduler':'บันทึกวันส่ง Welcome แล้ว');await refreshDc();}));
   }
   style.textContent+='.community-welcome-days{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}.community-welcome-days label{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:8px;padding:10px}.community-welcome-days input{width:auto;margin:0}';
+  function memberSnapshotModal(){
+    const body=make('div'),status=make('p','muted','ยังไม่ได้ตรวจสอบข้อมูลล่าสุด'),link=make('a','secondary','เปิดชีต Members');link.hidden=true;link.target='_blank';link.rel='noopener noreferrer';
+    const display=r=>{const last=r.last||r;status.textContent=Number.isFinite(last.total)?'ทั้งหมด '+last.total+' · สมาชิก '+last.humans+' · บอท '+last.bots+' · อัปเดต '+date(last.at):'ยังไม่มีข้อมูลสมาชิก';if(r.url&&/^https:\/\/docs\.google\.com\/spreadsheets\/d\/[A-Za-z0-9_-]+\/edit$/.test(r.url)){link.href=r.url;link.hidden=false;}};
+    body.append(make('p','muted','อ่านรายชื่อทั้ง Server และ Role ลงไฟล์ส่วนตัว SBR Discord Members เท่านั้น · ไม่แก้ Community (Data) · ไม่มี Trigger'),status,link);
+    dialog('Members Manager — ดึงรายชื่อ',body);
+    body.append(actionBtn('ตรวจสอบข้อมูลล่าสุด',async()=>display(await call('communityDiscordMembersSnapshotStatus'))),actionBtn('ดึงรายชื่อจาก Discord',async()=>{
+      if(!await ask('ดึงรายชื่อสมาชิก','ระบบจะอ่านรายชื่อและ Role ทั้ง Server ที่เชื่อมไว้ แล้วอัปเดตชีตแยก ไม่เปลี่ยนข้อมูลใน Discord หรือชีตหลัก ยืนยันหรือไม่?'))return;
+      const r=await call('communityDiscordRefreshMembers');display(r);toast('บันทึกรายชื่อ '+r.total+' บัญชีแล้ว');
+    }));
+  }
   function renderDcSettings(){const body=sections.dcSettings;body.replaceChildren();const tabs=make('div','community-setting-tabs');for(const [key,label] of [['connection','การเชื่อมต่อ'],['posting','การโพสต์']])tabs.append(btn(label,()=>{dcGroup=key;renderDcSettings()},'secondary'+(key===dcGroup?' active':'')));const layout=make('div','community-settings-layout'),card=make('article','panel');layout.append(tabs,card);body.append(layout);card.append(make('h2','',dcGroup==='connection'?'การเชื่อมต่อ':'การโพสต์'));
     const s=dcSettings;if(!s){card.append(make('p','muted','ยังไม่ได้โหลดการตั้งค่า'));return;}
     if(dcGroup==='connection'){
       row(card,'Google Sheets — SBR Discord',s.sheetId&&s.sheetId===s.historySheetId?'เชื่อมไฟล์แล้ว · กำหนดการและประวัติ':'ยังไม่เชื่อมไฟล์ SBR Discord',btn('จัดการ',sourceModal),'sheets');
       row(card,'Discord Bot / ห้อง',s.configured?(s.botName||'Bot')+' · '+Object.keys(s.channels).length+'/4 ห้อง':'ยังไม่เชื่อมต่อ',btn('จัดการ',botModal),'discord');
+      row(card,'Members Manager','ดึงรายชื่อและ Role แบบ Manual · ชีตแยก',btn('จัดการ',memberSnapshotModal),'discord');
       row(card,'ประวัติและ Log',s.sheetId&&s.sheetId===s.historySheetId?'จัดเก็บในไฟล์ SBR Discord เดียวกัน':'เชื่อมไฟล์ SBR Discord ก่อน',null,'sheets');
     }else{
       const activation=actionBtn(s.enabled?'ปิดโพสต์อัตโนมัติ':'เปิดโพสต์อัตโนมัติ',async()=>{

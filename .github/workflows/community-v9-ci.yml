@@ -37,6 +37,7 @@ jobs:
         run: |
           node community-v9/discord-post-management.test.cjs
           node community-v9/discord-username-mentions.test.cjs
+          node community-v9/discord-members.test.cjs
           node community-v9/webhook/worker.test.mjs
           node community-v9/webhook/build-receiver.cjs
 
@@ -73,7 +74,7 @@ jobs:
       - name: Upload QA candidate (not production)
         uses: actions/upload-artifact@v4
         with:
-          name: SBR-Community-V9.4-QA-${{ github.run_id }}
+          name: SBR-Community-V9.5-QA-${{ github.run_id }}
           path: build/community-v9-qa/
           if-no-files-found: error
           retention-days: 14
