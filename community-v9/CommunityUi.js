@@ -9,7 +9,7 @@ function installCommunityUiV9_(){
   const attach=(parent,...nodes)=>{parent.append(...nodes);return parent;};
   const date=v=>Number.isFinite(v)?new Date(v).toLocaleString('th-TH',{timeZone:'Asia/Bangkok'}):'—';
   const sections={};let dcSeq=0,dcBusy=false,dcSettings=null,dcGroup='connection',emailGroup='connection',emailDialog=null;
-  const style=make('style');style.textContent='.community-sub{font-size:13px}.community-mod{font-weight:700}.community-row{display:flex;align-items:center;gap:12px;justify-content:space-between;border-bottom:1px solid var(--line);padding:14px 0}.community-row .muted{display:block;margin-top:4px}.community-logo{width:26px;height:26px;object-fit:contain;flex:none}.community-service{display:flex;align-items:center;gap:10px}.community-setting-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}.community-setting-tabs button.active{background:var(--soft);color:var(--purple)}.community-table{overflow:auto}.community-table td{vertical-align:middle}.community-setting-dialog{max-width:min(760px,95vw);width:680px}.community-setting-dialog .panel{border:0;box-shadow:none;padding:0}.community-webhook-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;flex-shrink:0;max-width:52%}.community-webhook-actions button{white-space:normal}.community-field{display:block;margin:12px 0}.community-field input:not([type=checkbox]),.community-field select{width:100%}.community-note{margin:10px 0;white-space:normal}.community-badge{color:var(--muted);font-size:12px}.community-metrics{display:flex;gap:24px;flex-wrap:wrap}';
+  const style=make('style');style.textContent='.community-sub{font-size:13px}.community-mod{font-weight:700}.community-row{display:flex;align-items:center;gap:12px;justify-content:space-between;border-bottom:1px solid var(--line);padding:14px 0}.community-row .muted{display:block;margin-top:4px}.community-logo{width:26px;height:26px;object-fit:contain;flex:none}.community-service{display:flex;align-items:center;gap:10px}.community-setting-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}.community-setting-tabs button.active{background:var(--soft);color:var(--purple)}.community-table{overflow:auto}.community-table td{vertical-align:middle}.community-setting-dialog{max-width:min(760px,95vw);width:680px}.community-setting-dialog .panel{border:0;box-shadow:none;padding:0}.community-field{display:block;margin:12px 0}.community-field input:not([type=checkbox]),.community-field select{width:100%}.community-note{margin:10px 0;white-space:normal}.community-badge{color:var(--muted);font-size:12px}.community-metrics{display:flex;gap:24px;flex-wrap:wrap}';
   style.textContent+=`
 :root{--side:208px}html,body{height:100%;overflow:hidden}body{height:100dvh}aside{height:100%;overflow-y:auto;padding:19px 12px 14px}.brand{padding:0 4px 22px}.brand b{font-size:13px}.brand small{font-size:12px;color:var(--ink)}main{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden}header{position:relative;top:auto;flex:0 0 auto;padding:12px 24px;min-height:64px;z-index:1}h1{font-size:21px}.content{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;width:100%;max-width:none;padding:20px 24px 28px;margin:0}.community-sub{margin-left:0}.community-divider{margin:10px 3px;border-top:1px solid var(--line)}.community-mod{font-weight:650}#nav button{min-height:40px;padding:10px 12px}.community-settings-layout{display:grid;grid-template-columns:175px minmax(0,1fr);gap:18px;align-items:start}.community-settings-layout .community-setting-tabs{display:grid;gap:5px;margin:0;position:sticky;top:0}.community-setting-tabs button{background:transparent;border:0;text-align:left;color:var(--muted)}.community-settings-layout .panel{margin:0}.community-row{padding:16px 0}.community-service{gap:12px}.community-row .muted{margin-top:7px}.community-setting-dialog{border-radius:16px;max-width:min(640px,95vw);width:640px}.community-setting-dialog .dialoghead{padding:16px 21px}.community-setting-dialog .dialogbody{padding:20px}.community-setting-dialog .dialogfoot{padding:16px 21px;display:flex;gap:10px;justify-content:flex-end;border-top:1px solid var(--line)}.community-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}.community-weekday{text-align:center;color:var(--muted);font-size:12px;padding:5px}.community-day{min-height:104px;border:1px solid var(--line);border-radius:8px;padding:8px;overflow:hidden}.community-day.other,.community-day.weekend{background:#faf9fc}.community-day b{font-size:12px}.community-event{display:block;width:100%;background:var(--soft);color:var(--purple);font-size:10px;text-align:left;padding:4px 6px;margin-top:5px;min-height:0;line-height:1.45;font-weight:550;border-radius:5px;overflow-wrap:anywhere}.community-event.sent{background:#eaf5f1;color:var(--green)}.community-home-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.community-home-grid .chartgrid{grid-template-columns:1fr}.community-home-grid .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-module{min-width:0;align-self:start}.module-head{display:flex;align-items:center;gap:10px;margin:0 0 14px}.module-head h2{margin:0;font-size:18px}.dashboard-module>.panel,.dashboard-module .chartgrid>.panel{margin-bottom:12px}.community-post-filters{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:10px;align-items:end;margin-bottom:15px}.community-post-filters .community-field{margin:0}.community-table td:nth-child(2){white-space:normal;min-width:160px;overflow-wrap:anywhere}.community-table table{min-width:620px}.community-event{white-space:normal}.community-home-grid .panel{margin-bottom:12px}.community-home-grid .gmail-summary{display:flex;flex-wrap:wrap}.community-settings-layout .community-setting-tabs button.active{background:var(--soft);color:var(--purple)}.community-home-grid .panel .panel{padding:14px}.community-home-grid .gmail-summary{margin-top:14px}.community-home-grid .community-metrics{gap:18px}
 @media(max-width:1000px){:root{--side:190px}.community-settings-layout{grid-template-columns:145px minmax(0,1fr)}}@media(max-width:800px){.community-post-filters{grid-template-columns:1fr 1fr}.community-post-filters label:first-child{grid-column:1/-1}:root{--side:70px}aside{padding:18px 10px}.content{padding:16px}header{padding:15px 16px}.community-settings-layout{grid-template-columns:1fr}.community-settings-layout .community-setting-tabs{display:flex;position:static}.community-day{min-height:85px;padding:4px}.community-event{font-size:9px;padding:3px}.community-calendar-grid{gap:3px}}@media(max-width:450px){:root{--side:58px}aside{padding:15px 6px}.content{padding:10px}.community-day{min-height:64px}.community-event{font-size:8px}}
@@ -129,29 +129,62 @@ function installCommunityUiV9_(){
     const footer=make('div','actions');footer.append(actionBtn('ตรวจสอบข้อมูลล่าสุด',async()=>load(true,true)));root.append(footer);
   }
 
-  function webhookProbeModal(s,initial){
-    const body=make('div'),status=make('p','community-note'),hint=make('p','muted'),actions=make('div','actions');
-    const requested=s.webhook.requested??s.webhook.active;
-    const labels={NOT_TESTED:'ยังไม่ได้ตรวจ',ARMED:'กำลังตรวจการเชื่อมต่อ',CALLBACK_ACCEPTED:'ได้รับการตอบกลับแล้ว · ยังตรวจ Receiver ไม่เสร็จ',RECEIVER_VERIFIED:'ตรวจ Receiver สำเร็จ',EXPIRED:'การตรวจหมดเวลา',CALLBACK_FAILED:'เชื่อมต่อไม่สำเร็จ',RECEIVER_ACCESS_FAILED:'Receiver อ่านข้อมูลไม่ได้',UNEXPECTED_HEAD_EXECUTION:'Receiver ทำงานผิด Version'};
-    const update=r=>{status.textContent=(labels[r.state]||'ต้องตรวจสอบ')+(r.ready?' · พร้อมเปิด Webhook':' · ยังไม่พร้อมเปิด Webhook')+(r.completedAt?' · '+date(r.completedAt):'');hint.textContent=s.enabled||requested?'หากต้องตรวจใหม่ ให้ปิดโพสต์อัตโนมัติและ Webhook ก่อน':r.ready?'เปิดโพสต์อัตโนมัติ แล้วเปิด Webhook ได้':'ตรวจการเชื่อมต่อโดยไม่ส่งโพสต์ · กดตรวจผลล่าสุดเพื่อดูผล';test.disabled=s.enabled||requested||['ARMED','CALLBACK_ACCEPTED'].includes(r.state);};
-    const test=actionBtn('ทดสอบการเชื่อมต่อ',async()=>{try{const current=await call('communityDiscordWebhookProbeStatus');if(s.enabled||requested||['ARMED','CALLBACK_ACCEPTED'].includes(current.state)){update(current);return;}update(await call('communityDiscordWebhookPreflight'));}catch(e){status.textContent='ตรวจไม่สำเร็จ · '+String(e?.message||'WEBHOOK_ERROR');throw e;}});
-    const check=actionBtn('ตรวจผลล่าสุด',async()=>update(await call('communityDiscordWebhookProbeStatus')));
-    actions.append(test,check);body.append(status,hint,actions);update(initial);dialog('ตรวจการเชื่อมต่อ Webhook',body);
-  }
+
   function webhookControls(card,s){
     const w=s.webhook;if(!w)return;
     const requested=w.requested??w.active;
-    const controls=make('div','community-webhook-actions');
+    const requestedOf=x=>x.webhook?.requested??x.webhook?.active??false;
+    const identity=x=>JSON.stringify([x.sheetId,x.historySheetId,x.guildId,...['WELCOME','GENERAL','ACTIVITY','AISNAP'].map(k=>x.channels?.[k])]);
+    const fresh=()=>call('communityDiscordGetState','settings',true);
+    const pending=p=>['ARMED','CALLBACK_ACCEPTED'].includes(p.state);
     const toggle=actionBtn(requested?'ปิด Webhook':'เปิด Webhook',async()=>{
-      if(!await ask(requested?'ปิด Webhook':'เปิด Webhook',requested?'หยุดซิงก์กำหนดการผ่าน Webhook เท่านั้น ไม่เปลี่ยนสวิตช์โพสต์อัตโนมัติ':'เปิดซิงก์กำหนดการจาก Google Sheets ด้วย Webhook เดิม โดยไม่เพิ่มระบบส่งใหม่ ยืนยันหรือไม่?'))return;
-      if(requested){await call('communityDiscordWebhookStop');toast('ปิด Webhook แล้ว');}
-      else{const probe=await call('communityDiscordWebhookProbeStatus');if(!probe.ready){webhookProbeModal(s,probe);return;}const r=await call('communityDiscordWebhookStart');if(!r.active)throw Error('ยังยืนยันการเปิด Webhook ไม่ได้');toast('เปิด Webhook แล้ว · ตรวจสถานะ Watch ด้านล่าง');}
-      await refreshDc();
+      const current=await fresh();
+      if(requestedOf(current)!==requested||current.enabled!==s.enabled||identity(current)!==identity(s)){await refreshDc();throw Error('สถานะเปลี่ยนแล้ว · กรุณากดอีกครั้ง');}
+      if(requested){
+        if(!await ask('ปิด Webhook','หยุดซิงก์กำหนดการเท่านั้น ไม่เปลี่ยนการโพสต์อัตโนมัติหรือ Email'))return;
+        await call('communityDiscordWebhookStop');await refreshDc();toast('ปิด Webhook แล้ว');return;
+      }
+      let probe=await call('communityDiscordWebhookProbeStatus');
+      const wasEnabled=current.enabled;
+      const detail=!wasEnabled?'ระบบจะตรวจ Receiver และเมื่อผ่านจึงเปิดโพสต์อัตโนมัติพร้อม Webhook · อาจส่งรายการที่เพิ่งถึงเวลาไม่เกิน 5 นาที':!probe.ready?'ต้องพักโพสต์อัตโนมัติชั่วคราวเพื่อตรวจ Receiver แล้วเปิดกลับเมื่อผ่าน · หากไม่ผ่านจะคงสถานะพักไว้':'ผลตรวจยังใช้ได้ · เปิด Webhook เดิมโดยไม่พักโพสต์';
+      if(!await ask('เปิด Webhook',detail+' · ยืนยันหรือไม่?'))return;
+      const body=make('div'),status=make('p','community-note','ตรวจสอบสถานะล่าสุด'),note=make('p','muted','เปิดหน้านี้ไว้จนเสร็จ · ไม่เพิ่ม Trigger สำหรับการตรวจผล');
+      body.append(status,note);const d=dialog('กำลังเปิด Webhook',body);
+      let paused=false,enabledHere=false,starting=false;
+      const same=async expectedEnabled=>{const a=await fresh();if(requestedOf(a)||identity(a)!==identity(current)||a.enabled!==expectedEnabled)throw Error('WEBHOOK_STATE_CHANGED');};
+      try{
+        await same(wasEnabled);
+        if(!probe.ready){
+          if(wasEnabled){status.textContent='พักโพสต์อัตโนมัติ';await call('communityDiscordSetEnabled',false,true);paused=true;}
+          status.textContent='ตรวจการเชื่อมต่อ Receiver';
+          if(!pending(probe)){try{probe=await call('communityDiscordWebhookPreflight');}catch(e){if(!String(e?.message||e).includes('WEBHOOK_PROBE_IN_PROGRESS'))throw e;probe=await call('communityDiscordWebhookProbeStatus');}}
+          const deadline=Date.now()+305000;
+          while(!probe.ready&&pending(probe)&&Date.now()<deadline){
+            status.textContent=probe.state==='CALLBACK_ACCEPTED'?'ได้รับการตอบกลับแล้ว · กำลังตรวจ Receiver':'กำลังตรวจการเชื่อมต่อ';
+            await new Promise(resolve=>setTimeout(resolve,3000));
+            probe=await call('communityDiscordWebhookProbeStatus');
+          }
+          if(!probe.ready)throw Error('WEBHOOK_PREFLIGHT_'+(pending(probe)?'TIMEOUT':String(probe.state||'FAILED')));
+          status.textContent='ตรวจ Receiver สำเร็จ';
+        }
+        const expected=wasEnabled&&!paused;
+        await same(expected);
+        if(!expected){status.textContent='เปิดโพสต์อัตโนมัติ';const r=await call('communityDiscordSetEnabled',true,true);if(!r.enabled)throw Error('WEBHOOK_POSTING_ENABLE_FAILED');enabledHere=true;}
+        status.textContent='เปิด Webhook';
+        starting=true;const r=await call('communityDiscordWebhookStart');if(!r.active)throw Error('WEBHOOK_START_NOT_CONFIRMED');
+        d.close();await refreshDc();toast('เปิด Webhook แล้ว · ตรวจสถานะ Watch ในหน้านี้');
+      }catch(e){
+        // A failed preflight never resumes posting; on a partial start attempt, use existing stop/pause RPCs only.
+        let cleanupFailed=false;
+        if(starting){try{await call('communityDiscordWebhookStop');}catch(_){cleanupFailed=true;}}
+        if(enabledHere){try{await call('communityDiscordSetEnabled',false,true);}catch(_){cleanupFailed=true;}}
+        d.close();await refreshDc();
+        throw Error(String(e?.message||e)+(cleanupFailed?' · ตรวจสถานะระบบก่อนใช้งาน':paused||enabledHere||!wasEnabled?' · โพสต์อัตโนมัติยังพักอยู่':''));
+      }
     },requested?'danger':'');
-    toggle.disabled=!requested&&!s.enabled;
-    controls.append(toggle,actionBtn('ตรวจการเชื่อมต่อ',async()=>webhookProbeModal(s,await call('communityDiscordWebhookProbeStatus')),'secondary'));
-    const state=!requested?'ปิดอยู่'+(!s.enabled?' · เปิดโพสต์อัตโนมัติก่อนเปิด Webhook':''):!w.active?'ตั้งค่าไม่ตรงกับชีตปัจจุบัน · ปิดแล้วตรวจใหม่':!s.enabled?'เปิดอยู่ · พักตามสถานะโพสต์':w.error?'ต้องตรวจสอบ · '+w.error:w.expiresAt&&w.expiresAt>Date.now()?'เปิดอยู่ · Watch ลงทะเบียนแล้ว':'เปิดอยู่ · รอลงทะเบียน Watch';
-    row(card,'ซิงก์กำหนดการผ่าน Webhook',state+(w.lastSync?' · ซิงก์ล่าสุด '+date(w.lastSync):''),controls,'script');
+    toggle.disabled=!requested&&(!s.configured||!s.sheetId||s.sheetId!==s.historySheetId||Object.keys(s.channels||{}).length!==4);
+    const state=!requested?'ปิดอยู่':!w.active?'ตั้งค่าไม่ตรงกับชีตปัจจุบัน · ปิดแล้วตรวจใหม่':!s.enabled?'เปิดอยู่ · พักตามสถานะโพสต์':w.error?'ต้องตรวจสอบ · '+w.error:w.expiresAt&&w.expiresAt>Date.now()?'เปิดอยู่ · Watch ลงทะเบียนแล้ว':'เปิดอยู่ · รอลงทะเบียน Watch';
+    row(card,'ซิงก์กำหนดการผ่าน Webhook',state+(w.lastSync?' · ซิงก์ล่าสุด '+date(w.lastSync):''),toggle,'script');
   }
   function renderDcSettings(){const body=sections.dcSettings;body.replaceChildren();const tabs=make('div','community-setting-tabs');for(const [key,label] of [['connection','การเชื่อมต่อ'],['posting','การโพสต์']])tabs.append(btn(label,()=>{dcGroup=key;renderDcSettings()},'secondary'+(key===dcGroup?' active':'')));const layout=make('div','community-settings-layout'),card=make('article','panel');layout.append(tabs,card);body.append(layout);card.append(make('h2','',dcGroup==='connection'?'การเชื่อมต่อ':'การโพสต์'));
     const s=dcSettings;if(!s){card.append(make('p','muted','ยังไม่ได้โหลดการตั้งค่า'));return;}
