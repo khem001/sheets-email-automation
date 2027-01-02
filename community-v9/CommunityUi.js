@@ -102,11 +102,11 @@ function installCommunityUiV9_(){
   style.textContent+='.community-welcome-days{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}.community-welcome-days label{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:8px;padding:10px}.community-welcome-days input{width:auto;margin:0}';
   function memberSettingsModal(){
     const body=make('div'),admin=field(body,'Channel ID — admin-notify',make('input')),source=field(body,'Bot User ID — FS SkillPass Bot',make('input')),intro=field(body,'Channel ID — introduce-yourself',make('input')),note=make('p','muted','กดโหลดค่าที่บันทึกไว้ก่อนแก้ไข');
-    for(const i of [admin,source,intro]){i.inputMode='numeric';i.placeholder='Discord ID';i.maxLength=22;}
+    for(const i of [admin,source,intro]){i.inputMode='numeric';i.placeholder='Discord ID';i.maxLength=22;i.disabled=true;}
     const d=dialog('ตั้งค่า Members',body);
     const fill=r=>{admin.value=r.historyChannel||'';source.value=r.sourceBot||'';intro.value=r.introChannel||'';};
     const save=actionBtn('บันทึก',async()=>{const v={historyChannel:admin.value.trim(),sourceBot:source.value.trim(),introChannel:intro.value.trim()};if(!Object.values(v).every(x=>/^\d{15,22}$/.test(x))||v.historyChannel===v.introChannel)throw Error('ระบุ ID ทั้งสามรายการให้ถูกต้อง');await call('communityDiscordSaveMemberSources',v);d.close();toast('บันทึกการตั้งค่า Members แล้ว');});
-    save.disabled=true;const fetchSaved=actionBtn('โหลดการตั้งค่า',async()=>{fill(await call('communityDiscordMemberSources'));note.textContent='บันทึกแล้วจะตรวจสอบห้องและบอทจริงเมื่ออ่านประวัติ';save.disabled=false;});
+    save.disabled=true;const fetchSaved=actionBtn('โหลดการตั้งค่า',async()=>{save.disabled=true;for(const i of [admin,source,intro])i.disabled=true;fill(await call('communityDiscordMemberSources'));note.textContent='บันทึกแล้วจะตรวจสอบห้องและบอทจริงเมื่ออ่านประวัติ';for(const i of [admin,source,intro])i.disabled=false;save.disabled=false;});
     body.append(note,fetchSaved,save);
   }
   function renderMembers(data){
